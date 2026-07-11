@@ -91,12 +91,44 @@ def add_fieldlines(
         )
         return None
 
+    flat_x = x.ravel()
+    flat_y = y.ravel()
     triangulation = mtri.Triangulation(
-        x.ravel(), y.ravel(), _triangles(selected.connectivity)
+        flat_x, flat_y, _triangles(selected.connectivity)
     )
     try:
         interpolate_x = mtri.LinearTriInterpolator(triangulation, field_x)
         interpolate_y = mtri.LinearTriInterpolator(triangulation, field_y)
+    except (RuntimeError, ValueError):
+        finite = (
+            np.isfinite(flat_x)
+            & np.isfinite(flat_y)
+            & np.isfinite(field_x)
+            & np.isfinite(field_y)
+        )
+        unique_coordinates, unique_indices = np.unique(
+            np.column_stack((flat_x[finite], flat_y[finite])),
+            axis=0,
+            return_index=True,
+        )
+        if unique_coordinates.shape[0] < 3:
+            warnings.warn("Field-line interpolation needs at least three unique points")
+            return None
+        triangulation = mtri.Triangulation(
+            unique_coordinates[:, 0], unique_coordinates[:, 1]
+        )
+        flat_mask = mtri.TriAnalyzer(triangulation).get_flat_tri_mask(
+            min_circle_ratio=1.0e-12
+        )
+        if flat_mask is not None:
+            triangulation.set_mask(flat_mask)
+        interpolate_x = mtri.LinearTriInterpolator(
+            triangulation, field_x[finite][unique_indices]
+        )
+        interpolate_y = mtri.LinearTriInterpolator(
+            triangulation, field_y[finite][unique_indices]
+        )
+    try:
         xi = np.linspace(float(np.nanmin(x)), float(np.nanmax(x)), grid_size)
         yi = np.linspace(float(np.nanmin(y)), float(np.nanmax(y)), grid_size)
         grid_x, grid_y = np.meshgrid(xi, yi)

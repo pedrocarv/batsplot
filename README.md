@@ -7,8 +7,9 @@ Tecplot, keeping analysis and plotting code simple after a file has been read.
 ## Status
 
 This is an early implementation. File catalogs, the normalized data model,
-in-process and subprocess PyTecplot readers, portable NPZ caching, scalar cut
-plots, field-line overlays, species panels, and scalar series export are in place.
+Tecplot batch conversion, in-process and subprocess PyTecplot readers, portable
+NPZ caching, scalar cut plots, field-line overlays, species panels, and scalar
+series export are in place.
 
 ## Installation
 
@@ -18,8 +19,10 @@ For development:
 python -m pip install -e .
 ```
 
-Reading binary Tecplot files also requires PyTecplot and a working Tecplot 360
-runtime. Tecplot may need Python to be launched through its `tec360-env` script.
+Reading binary Tecplot files requires a working Tecplot 360 installation. On
+macOS, `batsplot` automatically discovers Tecplot's batch executable and
+`pltview`; this path does not require PyTecplot to share an architecture with the
+main Python environment.
 
 ## Quick start
 
@@ -87,7 +90,28 @@ bp.save_dataset(data, "cut-data.npz")
 data = bp.load_dataset("cut-data.npz")
 ```
 
-## Isolated Tecplot runtime
+## Tecplot reader backends
+
+The default `backend="auto"` prefers Tecplot's batch converter when it is
+available. It loads only the requested zone and variables, writes a temporary
+BLOCK-packed ASCII file, parses it into NumPy arrays, and removes the temporary
+file. This avoids Python and NumPy architecture conflicts.
+
+For a nonstandard Tecplot installation, configure the tools explicitly:
+
+```python
+data = bp.read(
+    file,
+    backend="tecplot-batch",
+    batch_executable="/path/to/tec360",
+    pltview_executable="/path/to/pltview",
+)
+```
+
+The equivalent environment variables are `BATSPLOT_TECPLOT_BATCH` and
+`BATSPLOT_PLTVIEW`.
+
+### Isolated PyTecplot runtime
 
 If PyTecplot only works in Tecplot's bundled Python environment, keep the main
 analysis process independent and select the subprocess backend:
@@ -102,7 +126,9 @@ data = bp.read(
 )
 ```
 
-Set `BATSPLOT_TECPLOT_PYTHON` to make `backend="auto"` choose that interpreter.
+Set `BATSPLOT_TECPLOT_PYTHON` to make `backend="auto"` choose that interpreter
+when no batch installation is discovered. The direct in-process backend remains
+available as `backend="pytecplot"`.
 
 ## Plot series
 

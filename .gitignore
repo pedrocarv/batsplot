@@ -11,3 +11,4 @@ build/
 .batsplot-cache/
 *.png
 *.plt
+*.log
