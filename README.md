@@ -171,6 +171,43 @@ saved = bp.plot_series(
 )
 ```
 
+## Command line
+
+Installing the project exposes a `batsplot` command. The same interface is
+available without installation as `python -m batsplot` when `src` is on
+`PYTHONPATH`.
+
+Inspect a file without loading its arrays:
+
+```bash
+batsplot inspect cut.plt
+batsplot inspect cut.plt --json
+```
+
+Summarize the files in a run directory:
+
+```bash
+batsplot inventory ../Runs/0.5/IO2
+```
+
+Plot one scalar variable:
+
+```bash
+batsplot plot cut.plt 'density.H+' \
+  --fieldlines --scale log -o plots/hydrogen-density.png
+```
+
+Create the standard species comparison:
+
+```bash
+batsplot species cut.plt \
+  --fieldlines --fieldline-count 24 --scale log \
+  -o plots/species-panels.png
+```
+
+CLI reads use the portable cache by default. Add `--no-cache` to disable it or
+`--refresh` to rebuild it.
+
 ## Design principles
 
 - Tecplot is imported lazily and isolated behind a reader backend.

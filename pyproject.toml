@@ -15,6 +15,9 @@ dependencies = [
   "numpy>=1.24",
 ]
 
+[project.scripts]
+batsplot = "batsplot.cli:main"
+
 [project.optional-dependencies]
 tecplot = ["pytecplot>=1.6"]
 dev = ["pytest>=8", "ruff>=0.6"]
@@ -24,4 +27,3 @@ where = ["src"]
 
 [tool.ruff]
 line-length = 100
-
