@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from batsplot.variables import unit_from_name
+
 
 @dataclass(frozen=True, slots=True)
 class ZoneInfo:
@@ -22,6 +24,15 @@ class FileInfo:
     title: str
     variables: tuple[str, ...]
     zones: tuple[ZoneInfo, ...]
+
+    @property
+    def units(self) -> dict[str, str]:
+        """Units inferred from bracketed variable names."""
+        return {
+            name: unit
+            for name in self.variables
+            if (unit := unit_from_name(name)) is not None
+        }
 
 
 def inspect_plt(path: str | Path, executable: str | Path) -> FileInfo:
@@ -72,4 +83,3 @@ def inspect_plt(path: str | Path, executable: str | Path) -> FileInfo:
         variables=variables,
         zones=tuple(zones),
     )
-

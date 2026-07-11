@@ -9,6 +9,7 @@ import numpy as np
 
 from batsplot.config import Config
 from batsplot.model import Dataset, Zone
+from batsplot.variables import unit_from_name
 
 
 class PyTecplotBackend:
@@ -81,6 +82,7 @@ class PyTecplotBackend:
             dimensions = self._dimensions(raw_zone)
             arrays: dict[str, np.ndarray] = {}
             original_names: dict[str, str] = {}
+            units: dict[str, str] = {}
             for variable in variable_objects:
                 canonical = config.canonical_name(variable.name)
                 values = np.array(raw_zone.values(variable).as_numpy_array(), copy=True)
@@ -88,6 +90,9 @@ class PyTecplotBackend:
                     values = values.reshape(dimensions, order="F")
                 arrays[canonical] = values
                 original_names[canonical] = variable.name
+                unit = unit_from_name(variable.name)
+                if unit is not None:
+                    units[canonical] = unit
 
             if section is not None and section in config.sections:
                 for source_name in config.section(section).flip:
@@ -103,6 +108,7 @@ class PyTecplotBackend:
                     dimensions=dimensions,
                     zone_type=str(raw_zone.zone_type),
                     original_names=original_names,
+                    units=units,
                 )
             )
 
@@ -113,4 +119,3 @@ class PyTecplotBackend:
             section=section,
             metadata={"backend": "pytecplot"},
         )
-

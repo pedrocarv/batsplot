@@ -14,7 +14,7 @@ from batsplot.config import Config
 from batsplot.model import Dataset, Zone
 
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 
 
 def cache_path(
@@ -54,7 +54,7 @@ def save_dataset(dataset: Dataset, path: str | Path) -> Path:
     zones: list[dict[str, object]] = []
 
     for zone_index, zone in enumerate(dataset.zones):
-        variables: list[dict[str, str]] = []
+        variables: list[dict[str, object]] = []
         for variable_index, (name, values) in enumerate(zone.arrays.items()):
             key = f"zone_{zone_index}_variable_{variable_index}"
             payload[key] = np.asarray(values)
@@ -62,6 +62,7 @@ def save_dataset(dataset: Dataset, path: str | Path) -> Path:
                 {
                     "name": name,
                     "source_name": zone.original_names.get(name, name),
+                    "unit": zone.units.get(name),
                     "key": key,
                 }
             )
@@ -119,6 +120,11 @@ def load_dataset(path: str | Path) -> Dataset:
                 variable["name"]: variable["source_name"]
                 for variable in zone_info["variables"]
             }
+            units = {
+                variable["name"]: variable["unit"]
+                for variable in zone_info["variables"]
+                if variable.get("unit") is not None
+            }
             connectivity_key = zone_info["connectivity_key"]
             connectivity = (
                 np.array(payload[connectivity_key], copy=True)
@@ -134,6 +140,7 @@ def load_dataset(path: str | Path) -> Dataset:
                     dimensions=tuple(dimensions) if dimensions else None,
                     zone_type=zone_info["zone_type"],
                     original_names=original_names,
+                    units=units,
                 )
             )
     return Dataset(

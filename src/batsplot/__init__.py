@@ -3,8 +3,9 @@
 from batsplot.catalog import PlotFile, RunCatalog, open_run, parse_filename
 from batsplot.cache import load_dataset, save_dataset
 from batsplot.config import Config, SectionSpec, SpeciesSpec
-from batsplot.io import read
+from batsplot.io import inspect, read
 from batsplot.model import Dataset, Zone
+from batsplot.styles import FieldlineStyle, PlotStyle
 
 
 def plot(*args, **kwargs):
@@ -41,10 +42,20 @@ def plot_series(*args, **kwargs):
 
     return plot_run_series(*args, **kwargs)
 
+
+def save_figure(*args, **kwargs):
+    """Save a figure with batsplot's publication-oriented defaults."""
+    from batsplot.plotting import save_figure as save_plot_figure
+
+    return save_plot_figure(*args, **kwargs)
+
+
 __all__ = [
     "Config",
     "Dataset",
+    "FieldlineStyle",
     "PlotFile",
+    "PlotStyle",
     "RunCatalog",
     "SectionSpec",
     "SpeciesSpec",
@@ -52,6 +63,7 @@ __all__ = [
     "add_fieldlines",
     "add_reference_body",
     "open_run",
+    "inspect",
     "parse_filename",
     "plot",
     "plot_species",
@@ -59,6 +71,7 @@ __all__ = [
     "read",
     "load_dataset",
     "save_dataset",
+    "save_figure",
 ]
 
 __version__ = "0.1.0"

@@ -1,0 +1,48 @@
+"""Create the standard BATS-R-US density and pressure comparison figure."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import batsplot as bp
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("input", type=Path, help="BATS-R-US Tecplot file")
+    parser.add_argument("--output", type=Path, default=Path("species-panels.png"))
+    arguments = parser.parse_args()
+
+    info = bp.inspect(arguments.input)
+    print(f"{info.title}: {len(info.variables)} variables, {len(info.zones)} zone(s)")
+
+    species = ("H+", "N+", "O+")
+    variables = [
+        f"{quantity}.{name}"
+        for quantity in ("density", "pressure")
+        for name in species
+    ]
+    data = bp.read(
+        arguments.input,
+        variables=variables,
+        include_field=True,
+        cache=True,
+    )
+    plot_style = bp.PlotStyle(scale="log", limits=(-20.0, 20.0))
+    fieldline_style = bp.FieldlineStyle(seed_count=24, alpha=0.45)
+    figure, _ = bp.plot_species(
+        data,
+        species=species,
+        quantities=("density", "pressure"),
+        shared_colorbars=True,
+        fieldlines=True,
+        style=plot_style,
+        fieldline_style=fieldline_style,
+    )
+    saved = bp.save_figure(figure, arguments.output)
+    print(f"Saved {saved}")
+
+
+if __name__ == "__main__":
+    main()

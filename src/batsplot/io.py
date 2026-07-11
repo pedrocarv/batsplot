@@ -12,6 +12,25 @@ from batsplot.config import Config, coerce_config
 from batsplot.model import Dataset
 from batsplot.readers import PyTecplotBackend, TecplotBatchBackend, TecplotSubprocessBackend
 from batsplot.readers.batch import discover_tecplot_batch
+from batsplot.readers.pltview import FileInfo, inspect_plt
+
+
+def inspect(
+    file: str | Path | PlotFile,
+    *,
+    pltview_executable: str | Path | None = None,
+) -> FileInfo:
+    """Inspect title, variables, units, and zones without loading field data."""
+    path = file.path if isinstance(file, PlotFile) else Path(file)
+    if pltview_executable is None:
+        runtime = discover_tecplot_batch()
+        if runtime is None:
+            raise RuntimeError(
+                "Tecplot pltview was not found. Supply pltview_executable or set "
+                "BATSPLOT_PLTVIEW."
+            )
+        pltview_executable = runtime[1]
+    return inspect_plt(path, pltview_executable)
 
 
 def read(

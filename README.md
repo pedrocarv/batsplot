@@ -33,7 +33,25 @@ run = bp.open_run("../Runs/0.5/IO2")
 file = run.select(section="y=0", time_step=0)
 
 data = bp.read(file)
-fig, ax = bp.plot(data, "density.H+", fieldlines=True)
+style = bp.PlotStyle(scale="log", limits=(-20, 20))
+fieldlines = bp.FieldlineStyle(seed_count=24)
+fig, ax = bp.plot(
+    data,
+    "density.H+",
+    style=style,
+    fieldlines=True,
+    fieldline_style=fieldlines,
+)
+```
+
+Inspect a file without converting its field data:
+
+```python
+info = bp.inspect(file)
+print(info.title)
+print(info.variables)
+print(info.units)
+print(info.zones)
 ```
 
 Plot the standard species comparison:
@@ -43,8 +61,11 @@ fig, axes = bp.plot_species(
     data,
     species=["H+", "N+", "O+"],
     quantities=["density", "pressure"],
-    scale="log",
+    shared_colorbars=True,
+    fieldlines=True,
+    style=bp.PlotStyle(scale="log"),
 )
+bp.save_figure(fig, "species-panels.png")
 ```
 
 Load only the variables needed for that figure:
@@ -65,6 +86,13 @@ Cut coordinates are added automatically when a variable filter is supplied. Use
 ```python
 data = bp.read(file, variables=["density.H+"], include_field=True)
 ```
+
+Density panels convert the stored mass density from `amu/cm^3` to number density
+in `cm^-3` using the configured ion mass. Pressure remains in nPa. When shared
+colorbars are enabled, all species in a quantity row use exactly the same norm.
+
+The runnable version of this workflow is in
+[`examples/species_panels.py`](examples/species_panels.py).
 
 ## Portable cache
 

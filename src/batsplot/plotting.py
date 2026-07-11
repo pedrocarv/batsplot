@@ -18,6 +18,10 @@ from batsplot.config import Config, coerce_config
 from batsplot.catalog import RunCatalog
 from batsplot.io import read
 from batsplot.model import Dataset, Zone
+from batsplot.styles import FieldlineStyle, PlotStyle
+
+
+_DEFAULT = object()
 
 
 def _triangles(connectivity: np.ndarray) -> np.ndarray:
@@ -58,16 +62,25 @@ def add_fieldlines(
     *,
     zone: int | str = 0,
     config: Config | None = None,
-    grid_size: int = 400,
-    density: float = 0.8,
-    color: str = "black",
-    linewidth: float = 0.45,
-    alpha: float = 0.5,
+    style: FieldlineStyle | None = None,
+    grid_size: int | None = None,
+    density: float | None = None,
+    color: str | None = None,
+    linewidth: float | None = None,
+    alpha: float | None = None,
     seed_count: int | None = None,
-    seed_radius: float = 2.5,
+    seed_radius: float | None = None,
 ) -> object | None:
     """Interpolate and draw the configured in-plane magnetic field."""
     config = coerce_config(config)
+    style = style or FieldlineStyle()
+    grid_size = style.grid_size if grid_size is None else grid_size
+    density = style.density if density is None else density
+    color = style.color if color is None else color
+    linewidth = style.linewidth if linewidth is None else linewidth
+    alpha = style.alpha if alpha is None else alpha
+    seed_count = style.seed_count if seed_count is None else seed_count
+    seed_radius = style.seed_radius if seed_radius is None else seed_radius
     selected = dataset.zone(zone)
     if dataset.section is None:
         raise ValueError("A section is required to choose field components")
@@ -181,15 +194,26 @@ def plot(
     zone: int | str = 0,
     ax: Axes | None = None,
     config: Config | None = None,
-    cmap: str = "turbo",
-    scale: str = "auto",
-    limits: tuple[float, float] | None = (-20.0, 20.0),
-    colorbar: bool = True,
-    reference_body: bool = True,
+    style: PlotStyle | None = None,
+    cmap: str | None = None,
+    scale: str | None = None,
+    limits: tuple[float, float] | None | object = _DEFAULT,
+    colorbar: bool | None = None,
+    reference_body: bool | None = None,
     fieldlines: bool = False,
+    fieldline_style: FieldlineStyle | None = None,
     fieldline_options: Mapping[str, object] | None = None,
+    norm: colors.Normalize | None = None,
+    title: str | None = None,
+    colorbar_label: str | None = None,
 ) -> tuple[Figure, Axes]:
     """Plot one scalar variable from a 2-D cut."""
+    style = style or PlotStyle()
+    cmap = style.cmap if cmap is None else cmap
+    scale = style.scale if scale is None else scale
+    resolved_limits = style.limits if limits is _DEFAULT else limits
+    colorbar = style.colorbar if colorbar is None else colorbar
+    reference_body = style.reference_body if reference_body is None else reference_body
     if scale not in {"auto", "linear", "log"}:
         raise ValueError("scale must be 'auto', 'linear', or 'log'")
     config = coerce_config(config)
@@ -197,11 +221,11 @@ def plot(
     values = np.asarray(selected[variable], dtype=float)
     x, y, xlabel, ylabel = _coordinates(dataset, selected, config)
     if ax is None:
-        figure, ax = plt.subplots(figsize=(7, 6), constrained_layout=True)
+        figure, ax = plt.subplots(figsize=style.figsize, constrained_layout=True)
     else:
         figure = ax.figure
 
-    normalization = _norm(values.ravel(), scale)
+    normalization = norm if norm is not None else _norm(values.ravel(), scale)
     if selected.connectivity is not None:
         triangulation = mtri.Triangulation(x.ravel(), y.ravel(), _triangles(selected.connectivity))
         artist = ax.tripcolor(
@@ -216,19 +240,20 @@ def plot(
         artist = ax.pcolormesh(x, y, np.ma.masked_invalid(values), cmap=cmap, norm=normalization)
 
     if colorbar:
-        figure.colorbar(artist, ax=ax, pad=0.02).set_label(variable)
-    ax.set(title=variable, xlabel=xlabel, ylabel=ylabel, aspect="equal")
-    if limits is not None:
-        ax.set_xlim(*limits)
-        ax.set_ylim(*limits)
+        figure.colorbar(artist, ax=ax, pad=0.02).set_label(colorbar_label or variable)
+    ax.set(title=title or variable, xlabel=xlabel, ylabel=ylabel, aspect="equal")
+    if resolved_limits is not None:
+        ax.set_xlim(*resolved_limits)
+        ax.set_ylim(*resolved_limits)
     if reference_body:
-        add_reference_body(ax)
+        add_reference_body(ax, radii=style.reference_radii)
     if fieldlines:
         add_fieldlines(
             ax,
             dataset,
             zone=zone,
             config=config,
+            style=fieldline_style,
             **dict(fieldline_options or {}),
         )
     return figure, ax
@@ -240,11 +265,15 @@ def plot_species(
     species: Sequence[str] = ("H+", "N+", "O+"),
     quantities: Sequence[str] = ("density", "pressure"),
     config: Config | None = None,
+    style: PlotStyle | None = None,
+    fieldline_style: FieldlineStyle | None = None,
     figsize: tuple[float, float] | None = None,
+    shared_colorbars: bool = True,
     **plot_options: object,
 ) -> tuple[Figure, np.ndarray]:
     """Plot a grid of species and quantities using the standard aliases."""
     config = coerce_config(config)
+    style = style or PlotStyle()
     figure, axes = plt.subplots(
         len(quantities),
         len(species),
@@ -253,40 +282,95 @@ def plot_species(
         squeeze=False,
     )
     zone = dataset.zone(0)
-    for row, quantity in enumerate(quantities):
-        for column, name in enumerate(species):
+    prepared: dict[tuple[str, str], np.ndarray] = {}
+    for quantity in quantities:
+        for name in species:
             variable = f"{quantity}.{name}"
-            values = zone[variable]
+            values = np.asarray(zone[variable], dtype=float)
             if quantity == "density":
                 values = values / config.species[name].mass_amu
-                temporary_arrays = dict(zone.arrays)
-                temporary_arrays[variable] = values
-                temporary_zone = Zone(
-                    zone.name,
-                    temporary_arrays,
-                    zone.connectivity,
-                    zone.dimensions,
-                    zone.zone_type,
-                    zone.original_names,
-                )
-                temporary = Dataset(
-                    dataset.path,
-                    dataset.title,
-                    (temporary_zone,),
-                    dataset.section,
-                    dataset.metadata,
-                )
-            else:
-                temporary = dataset
+            prepared[(quantity, name)] = values
+
+    scale = str(plot_options.get("scale", style.scale))
+    shared_norms = {
+        quantity: _norm(
+            np.concatenate(
+                [prepared[(quantity, name)].ravel() for name in species]
+            ),
+            scale,
+        )
+        for quantity in quantities
+    }
+    panel_options = dict(plot_options)
+    for managed_option in ("colorbar", "norm", "title", "colorbar_label"):
+        panel_options.pop(managed_option, None)
+    for row, quantity in enumerate(quantities):
+        row_artists = []
+        for column, name in enumerate(species):
+            variable = f"{quantity}.{name}"
+            temporary_arrays = dict(zone.arrays)
+            temporary_arrays[variable] = prepared[(quantity, name)]
+            temporary_units = dict(zone.units)
+            if quantity == "density":
+                temporary_units[variable] = "cm$^{-3}$"
+            temporary_zone = Zone(
+                name=zone.name,
+                arrays=temporary_arrays,
+                connectivity=zone.connectivity,
+                dimensions=zone.dimensions,
+                zone_type=zone.zone_type,
+                original_names=zone.original_names,
+                units=temporary_units,
+            )
+            temporary = Dataset(
+                path=dataset.path,
+                title=dataset.title,
+                zones=(temporary_zone,),
+                section=dataset.section,
+                metadata=dataset.metadata,
+            )
+            label = "Number density [cm$^{-3}$]" if quantity == "density" else "Pressure [nPa]"
             plot(
                 temporary,
                 variable,
                 ax=axes[row, column],
                 config=config,
-                **plot_options,
+                style=style,
+                fieldline_style=fieldline_style,
+                norm=shared_norms[quantity] if shared_colorbars else None,
+                colorbar=not shared_colorbars,
+                title=f"{name} {quantity.capitalize()}",
+                colorbar_label=label,
+                **panel_options,
+            )
+            row_artists.append(axes[row, column].collections[0])
+        if shared_colorbars:
+            colorbar = figure.colorbar(
+                row_artists[0], ax=axes[row, :], pad=0.02, fraction=0.035
+            )
+            colorbar.set_label(
+                "Number density [cm$^{-3}$]"
+                if quantity == "density"
+                else "Pressure [nPa]"
             )
     figure.suptitle(f"{dataset.title} | {dataset.path.name}")
     return figure, axes
+
+
+def save_figure(
+    figure: Figure,
+    path: str | Path,
+    *,
+    dpi: int = 300,
+    close: bool = False,
+) -> Path:
+    """Save a figure, creating parent directories as needed."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(destination, dpi=dpi, bbox_inches="tight")
+    if close:
+        plt.close(figure)
+    return destination
 
 
 def plot_series(

@@ -22,10 +22,12 @@ class Zone:
     dimensions: tuple[int, ...] | None = None
     zone_type: str = "unknown"
     original_names: Mapping[str, str] = field(default_factory=dict)
+    units: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "arrays", MappingProxyType(dict(self.arrays)))
         object.__setattr__(self, "original_names", MappingProxyType(dict(self.original_names)))
+        object.__setattr__(self, "units", MappingProxyType(dict(self.units)))
 
     @property
     def variables(self) -> tuple[str, ...]:
@@ -62,4 +64,3 @@ class Dataset:
             if zone.name == selector:
                 return zone
         raise KeyError(f"Zone {selector!r} not found")
-

@@ -9,6 +9,7 @@ import numpy as np
 
 from batsplot.config import Config
 from batsplot.model import Dataset, Zone
+from batsplot.variables import unit_from_name
 
 
 _NODES_PER_ELEMENT = {
@@ -105,6 +106,7 @@ def read_tecplot_ascii(
     cell_centered = _cell_centered_variables(header)
     arrays: dict[str, np.ndarray] = {}
     original_names: dict[str, str] = {}
+    units: dict[str, str] = {}
     offset = 0
     for index, source_name in enumerate(variable_names):
         count = num_elements if index in cell_centered else num_nodes
@@ -117,6 +119,9 @@ def read_tecplot_ascii(
             values = values.reshape(dimensions, order="F")
         arrays[canonical] = values
         original_names[canonical] = source_name
+        unit = unit_from_name(source_name)
+        if unit is not None:
+            units[canonical] = unit
         offset = end
 
     connectivity = None
@@ -154,6 +159,7 @@ def read_tecplot_ascii(
                 dimensions=dimensions,
                 zone_type=zone_type,
                 original_names=original_names,
+                units=units,
             ),
         ),
         section=section,
