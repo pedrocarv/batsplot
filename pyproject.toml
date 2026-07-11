@@ -4,12 +4,28 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "batsplot"
-version = "0.1.0"
 description = "Simple reading and plotting of BATS-R-US Tecplot files"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Pedro Oliveira" }]
+dynamic = ["version"]
+keywords = ["BATS-R-US", "SWMF", "Tecplot", "space physics", "visualization"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Astronomy",
+  "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
   "matplotlib>=3.7",
   "numpy>=1.24",
@@ -22,8 +38,17 @@ batsplot = "batsplot.cli:main"
 tecplot = ["pytecplot>=1.6"]
 dev = ["pytest>=8", "ruff>=0.6"]
 
+[project.urls]
+Homepage = "https://github.com/pedrocarv/batsplot"
+Documentation = "https://github.com/pedrocarv/batsplot#readme"
+Repository = "https://github.com/pedrocarv/batsplot.git"
+Issues = "https://github.com/pedrocarv/batsplot/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "batsplot._version.__version__" }
 
 [tool.ruff]
 line-length = 100

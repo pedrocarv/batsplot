@@ -39,6 +39,7 @@ def read(
     zone: int | str | None = 0,
     variables: Sequence[str] | None = None,
     include_field: bool = False,
+    include_connectivity: bool = True,
     backend: str = "auto",
     config: Config | str | Path | None = None,
     section: str | None = None,
@@ -78,6 +79,7 @@ def read(
         cache_dir=cache_dir,
         zone=zone,
         variables=expanded_variables,
+        include_connectivity=include_connectivity,
         config=resolved_config,
     )
     if cache and destination.exists() and not refresh:
@@ -122,6 +124,7 @@ def read(
         path,
         zone=zone,
         variables=expanded_variables,
+        include_connectivity=include_connectivity,
         config=resolved_config,
         section=section,
     )

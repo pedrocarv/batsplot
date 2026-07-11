@@ -16,7 +16,7 @@ class ReaderBackend(Protocol):
         *,
         zone: int | str | None,
         variables: Sequence[str] | None,
+        include_connectivity: bool,
         config: Config,
         section: str | None,
     ) -> Dataset: ...
-

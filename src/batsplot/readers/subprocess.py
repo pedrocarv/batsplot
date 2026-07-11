@@ -32,6 +32,7 @@ class TecplotSubprocessBackend:
         *,
         zone: int | str | None,
         variables: Sequence[str] | None,
+        include_connectivity: bool,
         config: Config,
         section: str | None,
     ) -> Dataset:
@@ -66,6 +67,8 @@ class TecplotSubprocessBackend:
                 "--config-json",
                 json.dumps(config.to_mapping(), separators=(",", ":")),
             ]
+            if not include_connectivity:
+                command.append("--no-connectivity")
             if section is not None:
                 command.extend(["--section", section])
             result = subprocess.run(command, capture_output=True, text=True, env=environment)
@@ -80,4 +83,3 @@ class TecplotSubprocessBackend:
             section=dataset.section,
             metadata={**dataset.metadata, "backend": "subprocess"},
         )
-

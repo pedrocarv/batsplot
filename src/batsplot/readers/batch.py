@@ -76,6 +76,7 @@ class TecplotBatchBackend:
         *,
         zone: int | str | None,
         variables: Sequence[str] | None,
+        include_connectivity: bool,
         config: Config,
         section: str | None,
     ) -> Dataset:
@@ -83,18 +84,19 @@ class TecplotBatchBackend:
             raise FileNotFoundError(f"Tecplot batch executable was not found: {self.executable}")
         info = self._inspect(path)
         if zone is None:
-            if len(info.zones) != 1:
-                raise ValueError("The batch backend requires one selected zone for multi-zone files")
-            zone_index = 0
+            zone_indices = list(range(len(info.zones)))
         elif isinstance(zone, int):
-            zone_index = zone
+            zone_indices = [zone]
         else:
             matches = [item.index for item in info.zones if item.name == zone]
             if not matches:
                 raise KeyError(f"Zone {zone!r} was not found")
-            zone_index = matches[0]
-        if zone_index < 0 or zone_index >= len(info.zones):
-            raise IndexError(f"Zone index {zone_index} is outside 0..{len(info.zones) - 1}")
+            zone_indices = [matches[0]]
+        for zone_index in zone_indices:
+            if zone_index < 0 or zone_index >= len(info.zones):
+                raise IndexError(
+                    f"Zone index {zone_index} is outside 0..{len(info.zones) - 1}"
+                )
 
         if variables is None:
             variable_indices = list(range(len(info.variables)))
@@ -110,48 +112,63 @@ class TecplotBatchBackend:
 
         with tempfile.TemporaryDirectory(prefix="batsplot-batch-") as directory:
             directory_path = Path(directory)
-            output = directory_path / "converted.dat"
-            macro = directory_path / "convert.mcr"
-            zone_list = str(zone_index + 1)
             variable_list = ",".join(str(index + 1) for index in variable_indices)
-            macro.write_text(
-                "\n".join(
-                    [
-                        "#!MC 1410",
-                        f"$!ReadDataSet  '\"{_macro_string(path.resolve())}\"'",
-                        "  ReadDataOption = New",
-                        "  ResetStyle = No",
-                        "  VarLoadMode = ByName",
-                        "  AssignStrandIDs = Yes",
-                        f'$!WriteDataSet  "{_macro_string(output)}"',
-                        f"  ZoneList = [{zone_list}]",
-                        f"  VarList = [{variable_list}]",
-                        "  IncludeText = No",
-                        "  IncludeGeom = No",
-                        "  IncludeCustomLabels = No",
-                        "  IncludeDataShareLinkage = No",
-                        "  Binary = No",
-                        "  UsePointFormat = No",
-                        "  Precision = 9",
-                        "  TecplotVersionToWrite = TecplotCurrent",
-                        "$!Quit",
-                        "",
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            result = subprocess.run(
-                [str(self.executable), "-b", "-p", str(macro)],
-                capture_output=True,
-                text=True,
-                env=dict(os.environ),
-            )
-            if result.returncode != 0 or not output.exists():
-                detail = result.stderr.strip() or result.stdout.strip() or "no diagnostic output"
-                raise RuntimeError(f"Tecplot batch conversion failed: {detail}")
-            return read_tecplot_ascii(
-                output,
-                source_path=path,
-                config=config,
+            converted: list[Dataset] = []
+            for zone_index in zone_indices:
+                output = directory_path / f"converted-{zone_index}.dat"
+                macro = directory_path / f"convert-{zone_index}.mcr"
+                macro.write_text(
+                    "\n".join(
+                        [
+                            "#!MC 1410",
+                            f"$!ReadDataSet  '\"{_macro_string(path.resolve())}\"'",
+                            "  ReadDataOption = New",
+                            "  ResetStyle = No",
+                            "  VarLoadMode = ByName",
+                            "  AssignStrandIDs = Yes",
+                            f'$!WriteDataSet  "{_macro_string(output)}"',
+                            f"  ZoneList = [{zone_index + 1}]",
+                            f"  VarList = [{variable_list}]",
+                            "  IncludeText = No",
+                            "  IncludeGeom = No",
+                            "  IncludeCustomLabels = No",
+                            "  IncludeDataShareLinkage = No",
+                            "  Binary = No",
+                            "  UsePointFormat = No",
+                            "  Precision = 9",
+                            "  TecplotVersionToWrite = TecplotCurrent",
+                            "$!Quit",
+                            "",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    [str(self.executable), "-b", "-p", str(macro)],
+                    capture_output=True,
+                    text=True,
+                    env=dict(os.environ),
+                )
+                if result.returncode != 0 or not output.exists():
+                    detail = (
+                        result.stderr.strip()
+                        or result.stdout.strip()
+                        or "no diagnostic output"
+                    )
+                    raise RuntimeError(f"Tecplot batch conversion failed: {detail}")
+                converted.append(
+                    read_tecplot_ascii(
+                        output,
+                        source_path=path,
+                        config=config,
+                        section=section,
+                        include_connectivity=include_connectivity,
+                    )
+                )
+            return Dataset(
+                path=path,
+                title=info.title,
+                zones=tuple(zone for dataset in converted for zone in dataset.zones),
                 section=section,
+                metadata={"backend": "tecplot-batch"},
             )

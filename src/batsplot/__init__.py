@@ -3,9 +3,16 @@
 from batsplot.catalog import PlotFile, RunCatalog, open_run, parse_filename
 from batsplot.cache import load_dataset, save_dataset
 from batsplot.config import Config, SectionSpec, SpeciesSpec
+from batsplot.derived import (
+    derive_number_density,
+    derive_vector_magnitude,
+    mass_density_to_number_density,
+    vector_magnitude,
+)
 from batsplot.io import inspect, read
 from batsplot.model import Dataset, Zone
 from batsplot.styles import FieldlineStyle, PlotStyle
+from batsplot._version import __version__
 
 
 def plot(*args, **kwargs):
@@ -20,6 +27,13 @@ def plot_species(*args, **kwargs):
     from batsplot.plotting import plot_species as plot_species_grid
 
     return plot_species_grid(*args, **kwargs)
+
+
+def plot_variables(*args, **kwargs):
+    """Plot an arbitrary scalar grid, importing Matplotlib only when needed."""
+    from batsplot.workflows import plot_variables as plot_variable_grid
+
+    return plot_variable_grid(*args, **kwargs)
 
 
 def add_reference_body(*args, **kwargs):
@@ -60,18 +74,22 @@ __all__ = [
     "SectionSpec",
     "SpeciesSpec",
     "Zone",
+    "__version__",
     "add_fieldlines",
     "add_reference_body",
+    "derive_number_density",
+    "derive_vector_magnitude",
     "open_run",
     "inspect",
     "parse_filename",
     "plot",
     "plot_species",
+    "plot_variables",
     "plot_series",
     "read",
     "load_dataset",
     "save_dataset",
     "save_figure",
+    "mass_density_to_number_density",
+    "vector_magnitude",
 ]
-
-__version__ = "0.1.0"

@@ -19,6 +19,7 @@ def main() -> None:
     parser.add_argument("--variables-json", required=True)
     parser.add_argument("--config-json", required=True)
     parser.add_argument("--section")
+    parser.add_argument("--no-connectivity", action="store_true")
     arguments = parser.parse_args()
 
     config = Config.from_mapping(json.loads(arguments.config_json))
@@ -26,6 +27,7 @@ def main() -> None:
         Path(arguments.input),
         zone=json.loads(arguments.zone_json),
         variables=json.loads(arguments.variables_json),
+        include_connectivity=not arguments.no_connectivity,
         config=config,
         section=arguments.section,
     )
@@ -34,4 +36,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

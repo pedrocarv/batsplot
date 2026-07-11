@@ -49,29 +49,29 @@ def read_tecplot_ascii(
     source_path: str | Path,
     config: Config,
     section: str | None,
+    include_connectivity: bool = True,
 ) -> Dataset:
     """Read one BLOCK-packed ordered or classic finite-element zone."""
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    zone_start = text.find("ZONE ")
+    header_bytes = bytearray()
+    saw_data_types = False
+    with path.open("rb") as stream:
+        while True:
+            line = stream.readline()
+            if not line:
+                raise ValueError("Tecplot ASCII zone contains no field data")
+            header_bytes.extend(line)
+            if b"DT=" in line:
+                saw_data_types = True
+            if saw_data_types and b")" in line:
+                data_start = stream.tell()
+                break
+    header = header_bytes.decode("utf-8")
+    zone_start = header.find("ZONE ")
     if zone_start < 0:
         raise ValueError("Tecplot ASCII output contains no zone")
-    second_zone = text.find("\nZONE ", zone_start + 1)
-    if second_zone >= 0:
-        raise ValueError("The batch converter must export exactly one zone")
-
-    data_type_start = text.find("DT=", zone_start)
-    if data_type_start < 0:
+    if not saw_data_types:
         raise ValueError("Tecplot ASCII zone has no DT declaration")
-    data_type_end = text.find(")", data_type_start)
-    if data_type_end < 0:
-        raise ValueError("Tecplot ASCII zone has an incomplete DT declaration")
-    data_start = text.find("\n", data_type_end)
-    if data_start < 0:
-        raise ValueError("Tecplot ASCII zone contains no field data")
-    data_start += 1
-    header = text[:data_start]
-    numeric = np.fromstring(text[data_start:], sep=" ")
 
     title_match = re.search(r'^TITLE\s*=\s*"([^"]*)"', header, re.MULTILINE)
     variables_region = header[header.find("VARIABLES"):zone_start]
@@ -100,24 +100,64 @@ def read_tecplot_ascii(
         if not dimensions:
             raise ValueError("Ordered Tecplot zone has no dimensions")
         num_nodes = int(np.prod(dimensions))
-        num_elements = 0
+        cell_dimensions = tuple(max(size - 1, 1) for size in dimensions)
+        num_elements = int(np.prod(cell_dimensions))
         zone_type = "Ordered"
 
     cell_centered = _cell_centered_variables(header)
+    value_counts = [
+        num_elements if index in cell_centered else num_nodes
+        for index in range(len(variable_names))
+    ]
+    connectivity_count = 0
+    nodes_per_element = None
+    if dimensions is None:
+        nodes_per_element = _NODES_PER_ELEMENT.get(zone_type.upper())
+        if nodes_per_element is None:
+            raise ValueError(f"Unsupported Tecplot finite-element zone type: {zone_type}")
+        if include_connectivity:
+            connectivity_count = num_elements * nodes_per_element
+    expected_count = sum(value_counts) + connectivity_count
+    with path.open("rb") as stream:
+        stream.seek(data_start)
+        numeric = np.fromfile(
+            stream,
+            dtype=float,
+            count=expected_count + (1 if include_connectivity else 0),
+            sep=" ",
+        )
+    if numeric.size < expected_count:
+        raise ValueError(
+            f"Tecplot ASCII data ended after {numeric.size} values; "
+            f"expected {expected_count}"
+        )
+    if include_connectivity and numeric.size > expected_count:
+        raise ValueError(
+            f"Tecplot ASCII output has {numeric.size - expected_count} "
+            "unexpected numeric values"
+        )
+
     arrays: dict[str, np.ndarray] = {}
     original_names: dict[str, str] = {}
     units: dict[str, str] = {}
+    value_locations: dict[str, str] = {}
     offset = 0
     for index, source_name in enumerate(variable_names):
-        count = num_elements if index in cell_centered else num_nodes
+        count = value_counts[index]
         end = offset + count
         if end > numeric.size:
             raise ValueError(f"Tecplot ASCII data ended while reading {source_name!r}")
         canonical = config.canonical_name(source_name)
         values = np.array(numeric[offset:end], copy=True)
-        if dimensions is not None and index not in cell_centered:
-            values = values.reshape(dimensions, order="F")
+        if dimensions is not None:
+            shape = (
+                tuple(max(size - 1, 1) for size in dimensions)
+                if index in cell_centered
+                else dimensions
+            )
+            values = values.reshape(shape, order="F")
         arrays[canonical] = values
+        value_locations[canonical] = "cell" if index in cell_centered else "nodal"
         original_names[canonical] = source_name
         unit = unit_from_name(source_name)
         if unit is not None:
@@ -125,11 +165,8 @@ def read_tecplot_ascii(
         offset = end
 
     connectivity = None
-    if dimensions is None:
-        nodes_per_element = _NODES_PER_ELEMENT.get(zone_type.upper())
-        if nodes_per_element is None:
-            raise ValueError(f"Unsupported Tecplot finite-element zone type: {zone_type}")
-        connectivity_count = num_elements * nodes_per_element
+    if dimensions is None and include_connectivity:
+        assert nodes_per_element is not None
         end = offset + connectivity_count
         if end > numeric.size:
             raise ValueError("Tecplot ASCII data ended while reading connectivity")
@@ -137,10 +174,6 @@ def read_tecplot_ascii(
             num_elements, nodes_per_element
         ) - 1
         offset = end
-    if offset != numeric.size:
-        raise ValueError(
-            f"Tecplot ASCII output has {numeric.size - offset} unexpected numeric values"
-        )
 
     if section is not None and section in config.sections:
         for source_name in config.section(section).flip:
@@ -160,6 +193,7 @@ def read_tecplot_ascii(
                 zone_type=zone_type,
                 original_names=original_names,
                 units=units,
+                value_locations=value_locations,
             ),
         ),
         section=section,

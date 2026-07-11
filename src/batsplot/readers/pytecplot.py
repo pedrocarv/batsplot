@@ -42,12 +42,30 @@ class PyTecplotBackend:
             return None
         return connectivity if connectivity.ndim == 2 else None
 
+    @staticmethod
+    def _value_location(zone: Any, variable: Any, size: int) -> str:
+        try:
+            location = str(zone.values(variable).location).lower()
+            if "cell" in location:
+                return "cell"
+            if "nodal" in location:
+                return "nodal"
+        except Exception:
+            pass
+        try:
+            if size == int(zone.num_elements) and size != int(zone.num_points):
+                return "cell"
+        except Exception:
+            pass
+        return "nodal"
+
     def read(
         self,
         path: Path,
         *,
         zone: int | str | None,
         variables: Sequence[str] | None,
+        include_connectivity: bool,
         config: Config,
         section: str | None,
     ) -> Dataset:
@@ -83,12 +101,21 @@ class PyTecplotBackend:
             arrays: dict[str, np.ndarray] = {}
             original_names: dict[str, str] = {}
             units: dict[str, str] = {}
+            value_locations: dict[str, str] = {}
             for variable in variable_objects:
                 canonical = config.canonical_name(variable.name)
                 values = np.array(raw_zone.values(variable).as_numpy_array(), copy=True)
+                location = self._value_location(raw_zone, variable, values.size)
                 if dimensions is not None:
-                    values = values.reshape(dimensions, order="F")
+                    shape = (
+                        tuple(max(size - 1, 1) for size in dimensions)
+                        if location == "cell"
+                        else dimensions
+                    )
+                    if int(np.prod(shape)) == values.size:
+                        values = values.reshape(shape, order="F")
                 arrays[canonical] = values
+                value_locations[canonical] = location
                 original_names[canonical] = variable.name
                 unit = unit_from_name(variable.name)
                 if unit is not None:
@@ -104,11 +131,14 @@ class PyTecplotBackend:
                 Zone(
                     name=raw_zone.name,
                     arrays=arrays,
-                    connectivity=self._connectivity(raw_zone),
+                    connectivity=(
+                        self._connectivity(raw_zone) if include_connectivity else None
+                    ),
                     dimensions=dimensions,
                     zone_type=str(raw_zone.zone_type),
                     original_names=original_names,
                     units=units,
+                    value_locations=value_locations,
                 )
             )
 

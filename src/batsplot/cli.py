@@ -11,6 +11,7 @@ from typing import Sequence
 from batsplot.catalog import open_run
 from batsplot.io import inspect, read
 from batsplot.styles import FieldlineStyle, PlotStyle
+from batsplot._version import __version__
 
 
 def _zone(value: str) -> int | str:
@@ -77,6 +78,7 @@ def _command_inspect(arguments: argparse.Namespace) -> int:
                             "num_points": zone.num_points,
                             "num_elements": zone.num_elements,
                             "zone_type": zone.zone_type,
+                            "value_locations": list(zone.value_locations),
                         }
                         for zone in info.zones
                     ],
@@ -92,6 +94,15 @@ def _command_inspect(arguments: argparse.Namespace) -> int:
             f"  [{zone.index}] {zone.name}: {zone.zone_type}, "
             f"{zone.num_points} points, {zone.num_elements} elements"
         )
+        if zone.value_locations:
+            counts = {
+                location: zone.value_locations.count(location)
+                for location in sorted(set(zone.value_locations))
+            }
+            print(
+                "      values: "
+                + ", ".join(f"{count} {location}" for location, count in counts.items())
+            )
     print("Variables:")
     for index, name in enumerate(info.variables):
         unit = info.units.get(name)
@@ -169,7 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="batsplot",
         description="Read and plot BATS-R-US Tecplot output",
     )
-    parser.add_argument("--version", action="version", version="batsplot 0.1.0")
+    parser.add_argument("--version", action="version", version=f"batsplot {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
     inspect_parser = commands.add_parser("inspect", help="show file metadata without loading data")

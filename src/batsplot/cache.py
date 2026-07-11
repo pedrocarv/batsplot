@@ -14,7 +14,7 @@ from batsplot.config import Config
 from batsplot.model import Dataset, Zone
 
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
 
 
 def cache_path(
@@ -23,6 +23,7 @@ def cache_path(
     cache_dir: str | Path,
     zone: int | str | None,
     variables: Sequence[str] | None,
+    include_connectivity: bool,
     config: Config,
 ) -> Path:
     """Return a deterministic cache path that changes when the source changes."""
@@ -38,6 +39,7 @@ def cache_path(
         "fingerprint": fingerprint,
         "zone": zone,
         "variables": list(variables) if variables is not None else None,
+        "include_connectivity": include_connectivity,
         "config": config.to_mapping(),
     }
     digest = hashlib.sha256(
@@ -63,6 +65,7 @@ def save_dataset(dataset: Dataset, path: str | Path) -> Path:
                     "name": name,
                     "source_name": zone.original_names.get(name, name),
                     "unit": zone.units.get(name),
+                    "value_location": zone.value_locations.get(name, "nodal"),
                     "key": key,
                 }
             )
@@ -105,10 +108,11 @@ def load_dataset(path: str | Path) -> Dataset:
     path = Path(path)
     with np.load(path, allow_pickle=False) as payload:
         metadata = json.loads(payload["__metadata__"].tobytes().decode("utf-8"))
-        if metadata.get("schema_version") != CACHE_SCHEMA_VERSION:
+        schema_version = metadata.get("schema_version")
+        if schema_version not in {1, 2, CACHE_SCHEMA_VERSION}:
             raise ValueError(
-                f"Unsupported batsplot cache schema {metadata.get('schema_version')!r}; "
-                f"expected {CACHE_SCHEMA_VERSION}"
+                f"Unsupported batsplot cache schema {schema_version!r}; "
+                f"supported versions are 1, 2, and {CACHE_SCHEMA_VERSION}"
             )
         zones: list[Zone] = []
         for zone_info in metadata["zones"]:
@@ -124,6 +128,10 @@ def load_dataset(path: str | Path) -> Dataset:
                 variable["name"]: variable["unit"]
                 for variable in zone_info["variables"]
                 if variable.get("unit") is not None
+            }
+            value_locations = {
+                variable["name"]: variable.get("value_location", "nodal")
+                for variable in zone_info["variables"]
             }
             connectivity_key = zone_info["connectivity_key"]
             connectivity = (
@@ -141,6 +149,7 @@ def load_dataset(path: str | Path) -> Dataset:
                     zone_type=zone_info["zone_type"],
                     original_names=original_names,
                     units=units,
+                    value_locations=value_locations,
                 )
             )
     return Dataset(

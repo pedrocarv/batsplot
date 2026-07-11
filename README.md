@@ -160,6 +160,34 @@ making cross-species comparisons meaningful. See
 [`examples/species_panels.py`](examples/species_panels.py) for the runnable
 version.
 
+## Derived variables and custom panels
+
+Derived quantities remain ordinary backend-independent arrays. Add number
+density or a vector magnitude to an immutable dataset, then plot any mixture of
+loaded and derived variables:
+
+```python
+data = bp.derive_number_density(data, "H+")
+data = bp.derive_vector_magnitude(
+    data,
+    "magnetic_field.in_plane_magnitude",
+    ["magnetic_field.x", "magnetic_field.z"],
+)
+
+figure, axes = bp.plot_variables(
+    data,
+    ["number_density.H+", "magnetic_field.in_plane_magnitude"],
+    columns=2,
+    fieldlines=True,
+    style=bp.PlotStyle(scale="log"),
+)
+```
+
+Assign variables to the same `norm_groups` value when their panels should use
+an identical normalization; `shared_colorbars=True` then gives the group one
+colorbar. See [`examples/derived_panels.py`](examples/derived_panels.py) for a
+complete multi-species example.
+
 ## Command-line examples
 
 Inspect a file or emit machine-readable JSON:
@@ -233,6 +261,10 @@ The default configuration provides these aliases:
 | `pressure.H+` | `P^Hp [nPa]` | H+ pressure |
 | `pressure.N+` | `P^Np [nPa]` | N+ pressure |
 | `pressure.O+` | `P^Op [nPa]` | O+ pressure |
+| `density` | `Rho [amu/cm^3]` | Single-fluid mass density |
+| `pressure` | `P [nPa]` | Single-fluid pressure |
+| `velocity.x` | `U_x [km/s]` | X velocity component |
+| `magnetic_field.x` | `B_x [nT]` | X magnetic-field component |
 
 All original variable names and inferred units remain available through
 `zone.original_names` and `zone.units`.
@@ -259,6 +291,22 @@ Normalized datasets can also be saved explicitly:
 bp.save_dataset(data, "cut-data.npz")
 data = bp.load_dataset("cut-data.npz")
 ```
+
+For large 3-D files, omit returned element connectivity when only field values
+and metadata are needed:
+
+```python
+data = bp.read(
+    "3d__var_3_t00002500_n00055550.plt",
+    variables=["density"],
+    include_connectivity=False,
+    cache=True,
+)
+```
+
+The batch parser then stops before the multi-million-element connectivity block,
+substantially reducing conversion memory. Two-dimensional plotting requires
+connectivity, so leave the default enabled for cut plots.
 
 ## Configuring species and cut planes
 
@@ -312,10 +360,14 @@ The same paths can be provided through `BATSPLOT_TECPLOT_BATCH` and
 
 ## Current scope
 
-The current release is focused on classic Tecplot finite-element cut files. The
-provided `y=0` quadrilateral sample is used for critical visual validation.
-Support for additional ordered, 3-D, and multi-zone BATS-R-US outputs will be
-expanded as representative files become available.
+The current release has been validated with `y=0` and `z=0` finite-element
+quadrilateral cuts and a 4.1-million-point 3-D brick file. The reader preserves
+nodal versus cell-centered locations, handles ordered data and multiple zones,
+and can stream selected 3-D fields without retaining connectivity.
+
+Scalar and panel plotting currently require a two-dimensional cut. A 3-D brick
+dataset can be inspected, cached, and used for numerical analysis, but it must
+be sliced or projected to a 2-D mesh before passing it to the plotting API.
 
 The sample `.plt` data are intentionally not stored in Git. The images above
 were generated from a local BATS-R-US output file and are included only as usage

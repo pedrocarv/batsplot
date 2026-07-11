@@ -18,9 +18,9 @@ class SpeciesSpec:
 
 @dataclass(frozen=True, slots=True)
 class SectionSpec:
-    coordinates: tuple[str, str]
-    labels: tuple[str, str]
-    field: tuple[str, str] | None = None
+    coordinates: tuple[str, ...]
+    labels: tuple[str, ...]
+    field: tuple[str, ...] | None = None
     flip: tuple[str, ...] = ()
 
 
@@ -28,6 +28,7 @@ class SectionSpec:
 class Config:
     species: dict[str, SpeciesSpec] = field(default_factory=dict)
     sections: dict[str, SectionSpec] = field(default_factory=dict)
+    variable_aliases: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def default(cls) -> "Config":
@@ -50,6 +51,21 @@ class Config:
                     field=("B_x [nT]", "B_y [nT]"),
                     flip=("X [R]", "Y [R]", "B_x [nT]", "B_y [nT]"),
                 ),
+                "3d": SectionSpec(
+                    coordinates=("X [R]", "Y [R]", "Z [R]"),
+                    labels=("X [R]", "Y [R]", "Z [R]"),
+                    field=("B_x [nT]", "B_y [nT]", "B_z [nT]"),
+                ),
+            },
+            variable_aliases={
+                "density": "Rho [amu/cm^3]",
+                "pressure": "P [nPa]",
+                "velocity.x": "U_x [km/s]",
+                "velocity.y": "U_y [km/s]",
+                "velocity.z": "U_z [km/s]",
+                "magnetic_field.x": "B_x [nT]",
+                "magnetic_field.y": "B_y [nT]",
+                "magnetic_field.z": "B_z [nT]",
             },
         )
 
@@ -79,6 +95,7 @@ class Config:
                 field=tuple(field_values) if field_values else None,  # type: ignore[arg-type]
                 flip=tuple(values.get("flip", ())),
             )
+        config.variable_aliases.update(raw.get("variables", {}))
         return config
 
     def to_mapping(self) -> dict[str, Any]:
@@ -102,10 +119,11 @@ class Config:
                 }
                 for name, spec in self.sections.items()
             },
+            "variables": dict(self.variable_aliases),
         }
 
     def aliases(self) -> dict[str, str]:
-        result: dict[str, str] = {}
+        result = dict(self.variable_aliases)
         for name, spec in self.species.items():
             result[f"density.{name}"] = spec.density
             result[f"pressure.{name}"] = spec.pressure

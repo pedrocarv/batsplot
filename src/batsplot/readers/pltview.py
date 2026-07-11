@@ -17,6 +17,7 @@ class ZoneInfo:
     num_points: int
     num_elements: int
     zone_type: str
+    value_locations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +79,38 @@ def inspect_plt(path: str | Path, executable: str | Path) -> FileInfo:
                         zone_type=match.group(4),
                     )
                 )
+    locations_match = re.search(
+        r"\*\*\* Data Types, Var Locations, Passive Vars \*\*\*(?P<body>.*?)"
+        r"(?:\*\*\* Sharing \*\*\*|\Z)",
+        output,
+        re.DOTALL,
+    )
+    if locations_match and variables:
+        body = locations_match.group("body")
+        enriched: list[ZoneInfo] = []
+        for zone in zones:
+            line_match = re.search(
+                rf"^{re.escape(zone.name)}\s+(?P<values>.+(?:\n[ \t]+\S.*)*)$",
+                body,
+                re.MULTILINE,
+            )
+            tokens = (
+                re.findall(r"[FDIL]([NC])[.*]", line_match.group("values"))
+                if line_match
+                else []
+            )
+            locations = tuple("nodal" if token == "N" else "cell" for token in tokens)
+            enriched.append(
+                ZoneInfo(
+                    index=zone.index,
+                    name=zone.name,
+                    num_points=zone.num_points,
+                    num_elements=zone.num_elements,
+                    zone_type=zone.zone_type,
+                    value_locations=locations if len(locations) == len(variables) else (),
+                )
+            )
+        zones = enriched
     return FileInfo(
         title=title_match.group(1).strip() if title_match else path.name,
         variables=variables,
