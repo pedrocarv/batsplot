@@ -10,5 +10,6 @@ dist/
 build/
 .batsplot-cache/
 *.png
+!docs/images/*.png
 *.plt
 *.log

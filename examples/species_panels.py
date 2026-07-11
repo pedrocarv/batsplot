@@ -12,6 +12,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("input", type=Path, help="BATS-R-US Tecplot file")
     parser.add_argument("--output", type=Path, default=Path("species-panels.png"))
+    parser.add_argument("--dpi", type=int, default=300)
     arguments = parser.parse_args()
 
     info = bp.inspect(arguments.input)
@@ -40,7 +41,7 @@ def main() -> None:
         style=plot_style,
         fieldline_style=fieldline_style,
     )
-    saved = bp.save_figure(figure, arguments.output)
+    saved = bp.save_figure(figure, arguments.output, dpi=arguments.dpi)
     print(f"Saved {saved}")
 
 
