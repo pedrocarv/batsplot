@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Sequence
+from pathlib import Path
+from typing import Mapping, Sequence
+import warnings
 
 import matplotlib.colors as colors
 import matplotlib.pyplot as plt
@@ -13,6 +15,8 @@ import matplotlib.tri as mtri
 import numpy as np
 
 from batsplot.config import Config, coerce_config
+from batsplot.catalog import RunCatalog
+from batsplot.io import read
 from batsplot.model import Dataset, Zone
 
 
@@ -48,6 +52,88 @@ def add_reference_body(ax: Axes, *, radii: Sequence[float] = (2.5, 1.0)) -> None
             )
 
 
+def add_fieldlines(
+    ax: Axes,
+    dataset: Dataset,
+    *,
+    zone: int | str = 0,
+    config: Config | None = None,
+    grid_size: int = 400,
+    density: float = 0.8,
+    color: str = "black",
+    linewidth: float = 0.45,
+    alpha: float = 0.5,
+    seed_count: int | None = None,
+    seed_radius: float = 2.5,
+) -> object | None:
+    """Interpolate and draw the configured in-plane magnetic field."""
+    config = coerce_config(config)
+    selected = dataset.zone(zone)
+    if dataset.section is None:
+        raise ValueError("A section is required to choose field components")
+    section = config.section(dataset.section)
+    if section.field is None:
+        warnings.warn(f"No vector field is configured for section {dataset.section!r}")
+        return None
+    if selected.connectivity is None:
+        warnings.warn("Field-line overlays currently require a finite-element cut zone")
+        return None
+
+    x, y, _, _ = _coordinates(dataset, selected, config)
+    component_names = tuple(config.canonical_name(name) for name in section.field)
+    try:
+        field_x = np.asarray(selected[component_names[0]], dtype=float).ravel()
+        field_y = np.asarray(selected[component_names[1]], dtype=float).ravel()
+    except KeyError:
+        warnings.warn(
+            "Field-line variables were not loaded; read the file without a variable filter "
+            f"or include {section.field!r}"
+        )
+        return None
+
+    triangulation = mtri.Triangulation(
+        x.ravel(), y.ravel(), _triangles(selected.connectivity)
+    )
+    try:
+        interpolate_x = mtri.LinearTriInterpolator(triangulation, field_x)
+        interpolate_y = mtri.LinearTriInterpolator(triangulation, field_y)
+        xi = np.linspace(float(np.nanmin(x)), float(np.nanmax(x)), grid_size)
+        yi = np.linspace(float(np.nanmin(y)), float(np.nanmax(y)), grid_size)
+        grid_x, grid_y = np.meshgrid(xi, yi)
+        u = np.ma.filled(interpolate_x(grid_x, grid_y), np.nan)
+        v = np.ma.filled(interpolate_y(grid_x, grid_y), np.nan)
+    except (RuntimeError, ValueError) as exc:
+        warnings.warn(f"Could not interpolate field lines: {exc}")
+        return None
+    if not np.isfinite(u).any() or not np.isfinite(v).any():
+        warnings.warn("The interpolated field contains no finite vectors")
+        return None
+
+    start_points = None
+    if seed_count is not None:
+        if seed_count <= 0:
+            raise ValueError("seed_count must be positive or None")
+        angles = np.linspace(0, 2 * np.pi, seed_count, endpoint=False)
+        start_points = np.column_stack(
+            (seed_radius * np.cos(angles), seed_radius * np.sin(angles))
+        )
+    return ax.streamplot(
+        xi,
+        yi,
+        u,
+        v,
+        density=1.0 if start_points is not None else density,
+        start_points=start_points,
+        color=colors.to_rgba(color, alpha),
+        linewidth=linewidth,
+        arrowstyle="-",
+        integration_direction="both",
+        broken_streamlines=False,
+        maxlength=5.0,
+        zorder=3,
+    )
+
+
 def _coordinates(dataset: Dataset, zone: Zone, config: Config) -> tuple[np.ndarray, np.ndarray, str, str]:
     if dataset.section is None:
         raise ValueError("A section is required to choose plot coordinates")
@@ -68,6 +154,8 @@ def plot(
     limits: tuple[float, float] | None = (-20.0, 20.0),
     colorbar: bool = True,
     reference_body: bool = True,
+    fieldlines: bool = False,
+    fieldline_options: Mapping[str, object] | None = None,
 ) -> tuple[Figure, Axes]:
     """Plot one scalar variable from a 2-D cut."""
     if scale not in {"auto", "linear", "log"}:
@@ -103,6 +191,14 @@ def plot(
         ax.set_ylim(*limits)
     if reference_body:
         add_reference_body(ax)
+    if fieldlines:
+        add_fieldlines(
+            ax,
+            dataset,
+            zone=zone,
+            config=config,
+            **dict(fieldline_options or {}),
+        )
     return figure, ax
 
 
@@ -160,3 +256,42 @@ def plot_species(
     figure.suptitle(f"{dataset.title} | {dataset.path.name}")
     return figure, axes
 
+
+def plot_series(
+    catalog: RunCatalog,
+    variable: str,
+    output_dir: str | Path,
+    *,
+    section: str,
+    var_id: int | None = None,
+    time_steps: Sequence[int] | None = None,
+    dump_index: int | None = None,
+    overwrite: bool = False,
+    close: bool = True,
+    read_options: Mapping[str, object] | None = None,
+    plot_options: Mapping[str, object] | None = None,
+) -> list[Path]:
+    """Read and save one scalar plot for each matching file in a run."""
+    records = catalog.files(section=section, var_id=var_id, dump_index=dump_index)
+    if time_steps is not None:
+        requested = set(time_steps)
+        records = [record for record in records if record.time_step in requested]
+    destination = Path(output_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+    for record in records:
+        output = destination / f"{record.path.stem}-{variable.replace('.', '_')}.png"
+        if output.exists() and not overwrite:
+            saved.append(output)
+            continue
+        current_plot_options = dict(plot_options or {})
+        current_read_options = dict(read_options or {})
+        if current_plot_options.get("fieldlines"):
+            current_read_options.setdefault("include_field", True)
+        dataset = read(record, variables=[variable], **current_read_options)
+        figure, _ = plot(dataset, variable, **current_plot_options)
+        figure.savefig(output, dpi=300, bbox_inches="tight")
+        if close:
+            plt.close(figure)
+        saved.append(output)
+    return saved

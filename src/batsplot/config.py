@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import tomllib
-from typing import Any
+from typing import Any, Mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +58,11 @@ class Config:
         """Load configuration, using built-in defaults for omitted sections."""
         with Path(path).open("rb") as stream:
             raw = tomllib.load(stream)
+        return cls.from_mapping(raw)
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, Any]) -> "Config":
+        """Create configuration from a parsed TOML/JSON-like mapping."""
         config = cls.default()
         for name, values in raw.get("species", {}).items():
             config.species[name] = SpeciesSpec(
@@ -75,6 +80,29 @@ class Config:
                 flip=tuple(values.get("flip", ())),
             )
         return config
+
+    def to_mapping(self) -> dict[str, Any]:
+        """Return a JSON-serializable representation."""
+        return {
+            "species": {
+                name: {
+                    "label": spec.label,
+                    "mass_amu": spec.mass_amu,
+                    "density": spec.density,
+                    "pressure": spec.pressure,
+                }
+                for name, spec in self.species.items()
+            },
+            "sections": {
+                name: {
+                    "coordinates": list(spec.coordinates),
+                    "labels": list(spec.labels),
+                    "field": list(spec.field) if spec.field else None,
+                    "flip": list(spec.flip),
+                }
+                for name, spec in self.sections.items()
+            },
+        }
 
     def aliases(self) -> dict[str, str]:
         result: dict[str, str] = {}
@@ -105,4 +133,3 @@ def coerce_config(config: Config | str | Path | None) -> Config:
     if isinstance(config, Config):
         return config
     return Config.from_toml(config)
-

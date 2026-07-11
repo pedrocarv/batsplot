@@ -6,9 +6,9 @@ Tecplot, keeping analysis and plotting code simple after a file has been read.
 
 ## Status
 
-This is an early implementation. File catalogs, the normalized data model, the
-PyTecplot reader, scalar cut plots, and density/pressure species panels are in
-place. A portable conversion cache and subprocess reader are planned next.
+This is an early implementation. File catalogs, the normalized data model,
+in-process and subprocess PyTecplot readers, portable NPZ caching, scalar cut
+plots, field-line overlays, species panels, and scalar series export are in place.
 
 ## Installation
 
@@ -30,7 +30,7 @@ run = bp.open_run("../Runs/0.5/IO2")
 file = run.select(section="y=0", time_step=0)
 
 data = bp.read(file)
-fig, ax = bp.plot(data, "density.H+")
+fig, ax = bp.plot(data, "density.H+", fieldlines=True)
 ```
 
 Plot the standard species comparison:
@@ -56,10 +56,72 @@ variables = [
 data = bp.read(file, variables=variables)
 ```
 
+Cut coordinates are added automatically when a variable filter is supplied. Use
+`include_field=True` to also load the configured in-plane magnetic field:
+
+```python
+data = bp.read(file, variables=["density.H+"], include_field=True)
+```
+
+## Portable cache
+
+Enable the versioned NPZ cache for repeated reads:
+
+```python
+data = bp.read(file, cache=True)
+```
+
+The default cache directory is `.batsplot-cache`. It can be changed per call:
+
+```python
+data = bp.read(file, cache=True, cache_dir="/path/to/cache")
+```
+
+Cache keys include the source file size and modification time, selected zone and
+variables, and the active configuration. Use `refresh=True` to force conversion.
+
+Datasets can also be saved and loaded directly:
+
+```python
+bp.save_dataset(data, "cut-data.npz")
+data = bp.load_dataset("cut-data.npz")
+```
+
+## Isolated Tecplot runtime
+
+If PyTecplot only works in Tecplot's bundled Python environment, keep the main
+analysis process independent and select the subprocess backend:
+
+```python
+data = bp.read(
+    file,
+    backend="subprocess",
+    subprocess_python="/path/to/tecplot/python",
+    subprocess_environment={"DYLD_LIBRARY_PATH": "/path/to/tecplot/libraries"},
+    cache=True,
+)
+```
+
+Set `BATSPLOT_TECPLOT_PYTHON` to make `backend="auto"` choose that interpreter.
+
+## Plot series
+
+```python
+saved = bp.plot_series(
+    run,
+    "density.H+",
+    "plots/y0",
+    section="y=0",
+    read_options={"cache": True},
+    plot_options={"scale": "log", "fieldlines": True},
+)
+```
+
 ## Design principles
 
 - Tecplot is imported lazily and isolated behind a reader backend.
 - Returned datasets contain NumPy arrays, not live Tecplot objects.
+- Cached datasets use versioned NPZ/JSON data and never pickle.
 - Friendly aliases such as `density.H+` retain their original source names.
 - File naming, species, cut coordinates, and transformations are configurable.
 - Plot functions accept existing Matplotlib axes and return their artists' figure
@@ -89,4 +151,3 @@ labels = ["X [R]", "Z [R]"]
 field = ["B_x [nT]", "B_z [nT]"]
 flip = ["X [R]", "B_x [nT]"]
 ```
-
