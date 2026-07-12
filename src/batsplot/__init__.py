@@ -11,7 +11,7 @@ from batsplot.derived import (
 )
 from batsplot.io import inspect, read
 from batsplot.model import Dataset, Zone
-from batsplot.styles import FieldlineStyle, PlotStyle
+from batsplot.styles import FieldlineStyle, Plot3DStyle, PlotStyle
 from batsplot._version import __version__
 
 
@@ -69,6 +69,7 @@ __all__ = [
     "Dataset",
     "FieldlineStyle",
     "PlotFile",
+    "Plot3DStyle",
     "PlotStyle",
     "RunCatalog",
     "SectionSpec",

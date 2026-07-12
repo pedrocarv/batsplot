@@ -47,3 +47,26 @@ class FieldlineStyle:
             raise ValueError("integration_step must be positive or None")
         if self.max_length is not None and self.max_length <= 0:
             raise ValueError("max_length must be positive or None")
+
+
+@dataclass(frozen=True, slots=True)
+class Plot3DStyle:
+    """Shared presentation options for PyVista-powered 3-D scenes."""
+
+    cmap: str = "turbo"
+    scale: str = "auto"
+    clim: tuple[float, float] | None = None
+    background: str = "white"
+    window_size: tuple[int, int] = (1200, 900)
+    show_axes: bool = True
+    reference_body: bool = True
+    reference_radius: float = 1.0
+    camera_position: str | tuple[object, object, object] = "iso"
+
+    def __post_init__(self) -> None:
+        if self.scale not in {"auto", "linear", "log"}:
+            raise ValueError("scale must be 'auto', 'linear', or 'log'")
+        if len(self.window_size) != 2 or min(self.window_size) <= 0:
+            raise ValueError("window_size must contain two positive integers")
+        if self.reference_radius <= 0:
+            raise ValueError("reference_radius must be positive")
