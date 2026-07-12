@@ -57,6 +57,7 @@ class Plot3DStyle:
     scale: str = "auto"
     clim: tuple[float, float] | None = None
     background: str = "white"
+    foreground: str = "black"
     window_size: tuple[int, int] = (1200, 900)
     show_axes: bool = True
     reference_body: bool = True

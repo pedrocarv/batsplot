@@ -92,6 +92,20 @@ def plot_fieldlines3d(*args, **kwargs):
     return plot_3d_fieldlines(*args, **kwargs)
 
 
+def plot_volume(*args, **kwargs):
+    """Add bounded-resolution scalar volume rendering to a PyVista scene."""
+    from batsplot.visualization3d import plot_volume as plot_3d_volume
+
+    return plot_3d_volume(*args, **kwargs)
+
+
+def save_scene(*args, **kwargs):
+    """Save a PyVista scene to a PNG image."""
+    from batsplot.visualization3d import save_scene as save_3d_scene
+
+    return save_3d_scene(*args, **kwargs)
+
+
 __all__ = [
     "Config",
     "Dataset",
@@ -116,6 +130,7 @@ __all__ = [
     "plot_isosurface",
     "plot_slice",
     "plot_slices3d",
+    "plot_volume",
     "plot_species",
     "plot_variables",
     "plot_series",
@@ -123,6 +138,7 @@ __all__ = [
     "load_dataset",
     "save_dataset",
     "save_figure",
+    "save_scene",
     "mass_density_to_number_density",
     "vector_magnitude",
 ]

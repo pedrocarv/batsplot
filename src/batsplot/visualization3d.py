@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+import warnings
 
 import numpy as np
 
@@ -92,7 +93,7 @@ def _build_mesh(
         )
 
     if hasattr(pv.CellArray, "from_regular_cells"):
-        cells = pv.CellArray.from_regular_cells(connectivity, deep=False)
+        cells = pv.CellArray.from_regular_cells(connectivity, deep=False).cells
     else:  # pragma: no cover - compatibility with the minimum supported PyVista
         legacy = np.empty((len(connectivity), nodes_per_cell + 1), dtype=np.int64)
         legacy[:, 0] = nodes_per_cell
@@ -148,7 +149,7 @@ def _scene(
         plotter = pv.Plotter(window_size=style.window_size)
         plotter.set_background(style.background)
         if style.show_axes:
-            plotter.add_axes()
+            plotter.add_axes(color=style.foreground)
         if style.reference_body:
             body = pv.Sphere(radius=style.reference_radius)
             plotter.add_mesh(
@@ -156,6 +157,7 @@ def _scene(
                 color="gray",
                 smooth_shading=True,
                 name="batsplot-reference-body",
+                render=False,
             )
         plotter.camera_position = style.camera_position
 
@@ -302,11 +304,32 @@ def _add_slice_fieldlines(
     vectors = np.asarray(surface.point_data[_FIELD_VECTOR], dtype=float)
     field_u = vectors @ basis[0]
     field_v = vectors @ basis[1]
-    triangulation = mtri.Triangulation(
-        coordinates[:, 0], coordinates[:, 1], triangles
+    finite = (
+        np.isfinite(coordinates).all(axis=1)
+        & np.isfinite(field_u)
+        & np.isfinite(field_v)
     )
-    interpolate_u = mtri.LinearTriInterpolator(triangulation, field_u)
-    interpolate_v = mtri.LinearTriInterpolator(triangulation, field_v)
+    unique, inverse = np.unique(coordinates[finite], axis=0, return_inverse=True)
+    if len(unique) < 3:
+        raise ValueError("The slice contains fewer than three finite field points")
+
+    def average_duplicates(values: np.ndarray) -> np.ndarray:
+        totals = np.zeros(len(unique), dtype=float)
+        counts = np.zeros(len(unique), dtype=np.int64)
+        np.add.at(totals, inverse, values[finite])
+        np.add.at(counts, inverse, 1)
+        return totals / counts
+
+    safe_u = average_duplicates(field_u)
+    safe_v = average_duplicates(field_v)
+    triangulation = mtri.Triangulation(unique[:, 0], unique[:, 1])
+    flat_mask = mtri.TriAnalyzer(triangulation).get_flat_tri_mask(
+        min_circle_ratio=1.0e-12
+    )
+    if flat_mask is not None:
+        triangulation.set_mask(flat_mask)
+    interpolate_u = mtri.LinearTriInterpolator(triangulation, safe_u)
+    interpolate_v = mtri.LinearTriInterpolator(triangulation, safe_v)
     xi = np.linspace(
         float(coordinates[:, 0].min()),
         float(coordinates[:, 0].max()),
@@ -448,6 +471,7 @@ def plot_slices3d(
     variable: str,
     *,
     planes: Mapping[str, float] | None = None,
+    opacity: float = 1.0,
     zone: int | str = 0,
     config: Config | str | Path | None = None,
     style: Plot3DStyle | None = None,
@@ -458,6 +482,8 @@ def plot_slices3d(
     requested = dict(planes or {"x": 0.0, "y": 0.0, "z": 0.0})
     if not requested:
         raise ValueError("planes must contain at least one slice")
+    if not 0 <= opacity <= 1:
+        raise ValueError("opacity must be between zero and one")
     invalid = sorted(set(requested) - set(_AXES))
     if invalid:
         raise ValueError(f"Unknown slice planes: {', '.join(invalid)}")
@@ -475,10 +501,12 @@ def plot_slices3d(
         plotter.add_mesh(
             surface,
             scalars=variable,
-            opacity=1.0,
+            opacity=opacity,
             show_scalar_bar=index == 0,
-            scalar_bar_args={"title": variable},
+            scalar_bar_args={"title": variable, "color": style.foreground},
             name=f"batsplot-slice-{axis}",
+            render=False,
+            reset_camera=True,
             **scalar_options,
         )
     return plotter
@@ -522,8 +550,10 @@ def plot_isosurface(
         scalars=variable,
         opacity=opacity,
         smooth_shading=True,
-        scalar_bar_args={"title": variable},
+        scalar_bar_args={"title": variable, "color": style.foreground},
         name=f"batsplot-isosurface-{variable}",
+        render=False,
+        reset_camera=True,
         **_scalar_options(mesh, variable, style),
     )
     return plotter
@@ -613,5 +643,154 @@ def plot_fieldlines3d(
         line_width=line_width,
         render_lines_as_tubes=tube_radius is None,
         name="batsplot-fieldlines",
+        render=False,
+        reset_camera=True,
     )
     return plotter
+
+
+def _volume_grid(mesh, variable: str, resolution: int, bounds: Sequence[float] | None):
+    if resolution < 2:
+        raise ValueError("resolution must be at least 2")
+    if resolution > 256:
+        warnings.warn(
+            "Volume resolutions above 256 can require substantial memory",
+            stacklevel=2,
+        )
+    source_bounds = np.asarray(mesh.bounds, dtype=float)
+    requested = source_bounds if bounds is None else np.asarray(bounds, dtype=float)
+    if requested.shape != (6,):
+        raise ValueError("bounds must contain (xmin, xmax, ymin, ymax, zmin, zmax)")
+    minimum = requested[[0, 2, 4]]
+    maximum = requested[[1, 3, 5]]
+    lengths = maximum - minimum
+    if not np.isfinite(requested).all() or np.any(lengths <= 0):
+        raise ValueError("bounds must be finite and have increasing axis limits")
+    domain_minimum = source_bounds[[0, 2, 4]]
+    domain_maximum = source_bounds[[1, 3, 5]]
+    if np.any(minimum < domain_minimum) or np.any(maximum > domain_maximum):
+        raise ValueError("volume bounds must lie within the 3-D mesh bounds")
+    dimensions = np.maximum(
+        2,
+        np.rint((resolution - 1) * lengths / lengths.max()).astype(int) + 1,
+    )
+    spacing = lengths / (dimensions - 1)
+    pv = _pyvista()
+    image = pv.ImageData(
+        dimensions=tuple(int(value) for value in dimensions),
+        spacing=tuple(float(value) for value in spacing),
+        origin=tuple(float(value) for value in minimum),
+    )
+
+    sampling_source = mesh.copy(deep=False)
+    values = np.asarray(mesh.point_data[variable])
+    sampling_source.clear_data()
+    sampling_source.point_data[variable] = values
+    sampled = image.sample(sampling_source, pass_cell_data=False)
+    valid = np.asarray(sampled.point_data["vtkValidPointMask"], dtype=bool)
+    sampled_values = np.asarray(sampled.point_data[variable], dtype=float).copy()
+    sampled_values[~valid] = np.nan
+    sampled.point_data[variable] = sampled_values
+    return sampled
+
+
+def plot_volume(
+    dataset: Dataset,
+    variable: str,
+    *,
+    resolution: int = 192,
+    bounds: Sequence[float] | None = None,
+    opacity: str | Sequence[float] = "sigmoid",
+    threshold: float | None = None,
+    zone: int | str = 0,
+    config: Config | str | Path | None = None,
+    style: Plot3DStyle | None = None,
+    plotter: Any | None = None,
+):
+    """Resample a scalar onto a bounded uniform grid and volume-render it."""
+    style = style or Plot3DStyle()
+    plotter, source, _ = _scene(
+        dataset, zone=zone, config=config, style=style, plotter=plotter
+    )
+    mesh = _variable_mesh(source, variable)
+    sampled = _volume_grid(mesh, variable, resolution, bounds)
+    if threshold is not None:
+        values = np.asarray(sampled.point_data[variable], dtype=float).copy()
+        values[values < threshold] = np.nan
+        sampled.point_data[variable] = values
+    pv = _pyvista()
+    scalar_options = _scalar_options(sampled, variable, style)
+    from matplotlib import colormaps
+    from matplotlib.colors import LogNorm, Normalize
+
+    clim = scalar_options["clim"]
+    values = np.asarray(sampled.point_data[variable], dtype=float)
+    valid = np.isfinite(values)
+    render_values = values.copy()
+    render_values[~valid] = clim[0]
+    normalization = (
+        LogNorm(*clim, clip=True)
+        if scalar_options["log_scale"]
+        else Normalize(*clim, clip=True)
+    )
+    normalized = np.asarray(normalization(render_values), dtype=float)
+    rgba = np.asarray(colormaps[style.cmap](normalized, bytes=True))
+    opacity_values = pv.opacity_transfer_function(opacity, 256)
+    opacity_values[0] = 0
+    opacity_indices = np.clip(np.rint(normalized * 255), 0, 255).astype(np.uint8)
+    rgba[:, 3] = opacity_values[opacity_indices]
+    rgba[~valid, 3] = 0
+    rgba_name = "__batsplot_volume_rgba"
+    sampled.point_data[rgba_name] = rgba
+    plotter.add_volume(
+        sampled,
+        scalars=rgba_name,
+        opacity="linear",
+        show_scalar_bar=False,
+        name=f"batsplot-volume-{variable}",
+        render=False,
+        reset_camera=True,
+    )
+    legend = pv.PolyData(np.zeros((2, 3)))
+    legend.point_data[variable] = np.asarray(clim)
+    plotter.add_mesh(
+        legend,
+        scalars=variable,
+        opacity=0.0,
+        point_size=0.0,
+        cmap=style.cmap,
+        clim=clim,
+        log_scale=bool(scalar_options["log_scale"]),
+        scalar_bar_args={"title": variable, "color": style.foreground},
+        name=f"batsplot-volume-legend-{variable}",
+        render=False,
+        reset_camera=False,
+    )
+    return plotter
+
+
+def save_scene(
+    plotter: Any,
+    path: str | Path,
+    *,
+    window_size: tuple[int, int] | None = None,
+    close: bool = False,
+) -> Path:
+    """Render and save a PyVista scene, creating parent directories as needed."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.suffix.lower() != ".png":
+        raise ValueError("3-D scene screenshots must use a .png extension")
+    try:
+        plotter.render()
+        plotter.screenshot(str(destination), window_size=window_size)
+    except RuntimeError:
+        plotter.show(
+            screenshot=str(destination),
+            window_size=window_size,
+            interactive=False,
+            auto_close=False,
+        )
+    if close:
+        plotter.close()
+    return destination
