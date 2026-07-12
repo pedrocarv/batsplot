@@ -64,6 +64,20 @@ def save_figure(*args, **kwargs):
     return save_plot_figure(*args, **kwargs)
 
 
+def plot_slice(*args, **kwargs):
+    """Plot a planar cut extracted from a 3-D dataset."""
+    from batsplot.visualization3d import plot_slice as plot_3d_slice
+
+    return plot_3d_slice(*args, **kwargs)
+
+
+def plot_slices3d(*args, **kwargs):
+    """Add orthogonal scalar slices to a PyVista scene."""
+    from batsplot.visualization3d import plot_slices3d as plot_orthogonal_slices
+
+    return plot_orthogonal_slices(*args, **kwargs)
+
+
 __all__ = [
     "Config",
     "Dataset",
@@ -84,6 +98,8 @@ __all__ = [
     "inspect",
     "parse_filename",
     "plot",
+    "plot_slice",
+    "plot_slices3d",
     "plot_species",
     "plot_variables",
     "plot_series",

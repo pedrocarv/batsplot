@@ -52,7 +52,9 @@ def _coordinate_names(dataset: Dataset, config: Config) -> tuple[str, str, str]:
     section = _section(dataset, config)
     if len(section.coordinates) != 3:
         raise ValueError("The configured 3-D section must define three coordinates")
-    return tuple(config.canonical_name(name) for name in section.coordinates)  # type: ignore[return-value]
+    return tuple(  # type: ignore[return-value]
+        config.canonical_name(name) for name in section.coordinates
+    )
 
 
 def _build_mesh(
@@ -149,7 +151,12 @@ def _scene(
             plotter.add_axes()
         if style.reference_body:
             body = pv.Sphere(radius=style.reference_radius)
-            plotter.add_mesh(body, color="gray", smooth_shading=True, name="batsplot-reference-body")
+            plotter.add_mesh(
+                body,
+                color="gray",
+                smooth_shading=True,
+                name="batsplot-reference-body",
+            )
         plotter.camera_position = style.camera_position
 
     cache = getattr(plotter, "_batsplot_mesh_cache", None)
@@ -195,3 +202,283 @@ def _require_field(mesh):
                 "Magnetic-field components were not loaded; reread with include_field=True"
             )
     return mesh
+
+
+def _plane(
+    plane: str,
+    value: float,
+    origin: Sequence[float] | None,
+    normal: Sequence[float] | None,
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray], tuple[str, str]]:
+    if (origin is None) != (normal is None):
+        raise ValueError("origin and normal must be provided together")
+    if origin is not None and normal is not None:
+        plane_origin = np.asarray(origin, dtype=float)
+        plane_normal = np.asarray(normal, dtype=float)
+        if plane_origin.shape != (3,) or plane_normal.shape != (3,):
+            raise ValueError("origin and normal must each contain three values")
+        magnitude = float(np.linalg.norm(plane_normal))
+        if magnitude == 0:
+            raise ValueError("normal must not be the zero vector")
+        plane_normal /= magnitude
+        reference = np.eye(3)[int(np.argmin(np.abs(plane_normal)))]
+        basis_x = np.cross(plane_normal, reference)
+        basis_x /= np.linalg.norm(basis_x)
+        basis_y = np.cross(plane_normal, basis_x)
+        return plane_origin, plane_normal, (basis_x, basis_y), ("Plane u [R]", "Plane v [R]")
+
+    axis = plane.lower()
+    if axis not in _AXES:
+        raise ValueError("plane must be 'x', 'y', or 'z'")
+    index = _AXES[axis]
+    plane_origin = np.zeros(3)
+    plane_origin[index] = value
+    plane_normal = np.zeros(3)
+    plane_normal[index] = 1.0
+    if axis == "x":
+        basis = (np.array((0.0, 1.0, 0.0)), np.array((0.0, 0.0, 1.0)))
+        labels = ("Y [R]", "Z [R]")
+    elif axis == "y":
+        basis = (np.array((1.0, 0.0, 0.0)), np.array((0.0, 0.0, 1.0)))
+        labels = ("X [R]", "Z [R]")
+    else:
+        basis = (np.array((1.0, 0.0, 0.0)), np.array((0.0, 1.0, 0.0)))
+        labels = ("X [R]", "Y [R]")
+    return plane_origin, plane_normal, basis, labels
+
+
+def _slice_surface(mesh, variable: str, origin: np.ndarray, normal: np.ndarray):
+    point_mesh = _variable_mesh(mesh, variable)
+    surface = point_mesh.slice(normal=normal, origin=origin).triangulate()
+    if surface.n_points == 0 or surface.n_cells == 0:
+        raise ValueError("The requested plane does not intersect the 3-D mesh")
+    if variable not in surface.point_data:
+        raise ValueError(f"Slicing did not produce nodal values for {variable!r}")
+    return surface
+
+
+def _projected_coordinates(
+    points: np.ndarray,
+    origin: np.ndarray,
+    basis: tuple[np.ndarray, np.ndarray],
+) -> np.ndarray:
+    relative = np.asarray(points) - origin
+    return np.column_stack((relative @ basis[0], relative @ basis[1]))
+
+
+def _slice_triangles(surface) -> np.ndarray:
+    faces = np.asarray(surface.faces, dtype=np.int64)
+    if faces.size % 4:
+        raise ValueError("The extracted slice could not be triangulated")
+    triangles = faces.reshape(-1, 4)
+    if not np.all(triangles[:, 0] == 3):
+        raise ValueError("The extracted slice contains non-triangular faces")
+    return triangles[:, 1:]
+
+
+def _add_slice_fieldlines(
+    ax,
+    surface,
+    coordinates: np.ndarray,
+    triangles: np.ndarray,
+    basis: tuple[np.ndarray, np.ndarray],
+    plane_origin: np.ndarray,
+    plane_normal: np.ndarray,
+    style: FieldlineStyle,
+) -> None:
+    import matplotlib.colors as mcolors
+    import matplotlib.tri as mtri
+
+    from batsplot.plotting import (
+        _PreparedField,
+        _draw_seeded_fieldlines,
+        _smooth_regular_grid,
+    )
+
+    if _FIELD_VECTOR not in surface.point_data:
+        raise ValueError(
+            "Magnetic-field components were not loaded; reread with include_field=True"
+        )
+    vectors = np.asarray(surface.point_data[_FIELD_VECTOR], dtype=float)
+    field_u = vectors @ basis[0]
+    field_v = vectors @ basis[1]
+    triangulation = mtri.Triangulation(
+        coordinates[:, 0], coordinates[:, 1], triangles
+    )
+    interpolate_u = mtri.LinearTriInterpolator(triangulation, field_u)
+    interpolate_v = mtri.LinearTriInterpolator(triangulation, field_v)
+    xi = np.linspace(
+        float(coordinates[:, 0].min()),
+        float(coordinates[:, 0].max()),
+        style.grid_size,
+    )
+    yi = np.linspace(
+        float(coordinates[:, 1].min()),
+        float(coordinates[:, 1].max()),
+        style.grid_size,
+    )
+    grid_x, grid_y = np.meshgrid(xi, yi)
+    u = np.ma.filled(interpolate_u(grid_x, grid_y), np.nan)
+    v = np.ma.filled(interpolate_v(grid_x, grid_y), np.nan)
+    if style.smoothing:
+        u = _smooth_regular_grid(u, style.smoothing)
+        v = _smooth_regular_grid(v, style.smoothing)
+    prepared = _PreparedField(xi=xi, yi=yi, u=u, v=v)
+
+    distance = abs(float(np.dot(plane_origin, plane_normal)))
+    seed_radius = np.sqrt(max(0.0, style.seed_radius**2 - distance**2))
+    center = _projected_coordinates(
+        np.zeros((1, 3)), plane_origin, basis
+    )[0]
+    if style.seed_count is not None and seed_radius > 0:
+        angles = np.linspace(0, 2 * np.pi, style.seed_count, endpoint=False)
+        starts = center + np.column_stack(
+            (seed_radius * np.cos(angles), seed_radius * np.sin(angles))
+        )
+        _draw_seeded_fieldlines(
+            ax,
+            prepared,
+            starts,
+            color=mcolors.to_rgba(style.color, style.alpha),
+            linewidth=style.linewidth,
+            integration_step=style.integration_step,
+            max_length=style.max_length,
+        )
+    else:
+        ax.streamplot(
+            xi,
+            yi,
+            u,
+            v,
+            density=style.density,
+            color=mcolors.to_rgba(style.color, style.alpha),
+            linewidth=style.linewidth,
+            arrowstyle="-",
+            broken_streamlines=True,
+            integration_direction="both",
+            zorder=3,
+        )
+
+
+def plot_slice(
+    dataset: Dataset,
+    variable: str,
+    *,
+    plane: str = "z",
+    value: float = 0.0,
+    origin: Sequence[float] | None = None,
+    normal: Sequence[float] | None = None,
+    zone: int | str = 0,
+    config: Config | str | Path | None = None,
+    fieldlines: bool = False,
+    style: PlotStyle | None = None,
+    fieldline_style: FieldlineStyle | None = None,
+    title: str | None = None,
+    colorbar_label: str | None = None,
+):
+    """Extract a plane from a 3-D mesh and render it as a Matplotlib plot."""
+    import matplotlib.pyplot as plt
+    import matplotlib.tri as mtri
+    from matplotlib.patches import Circle
+
+    from batsplot.plotting import _norm
+
+    style = style or PlotStyle(limits=None)
+    fieldline_style = fieldline_style or FieldlineStyle()
+    plane_origin, plane_normal, basis, labels = _plane(plane, value, origin, normal)
+    mesh = _build_mesh(dataset, zone=zone, config=config)
+    if fieldlines:
+        mesh = _require_field(mesh)
+    surface = _slice_surface(mesh, variable, plane_origin, plane_normal)
+    coordinates = _projected_coordinates(surface.points, plane_origin, basis)
+    triangles = _slice_triangles(surface)
+    values = np.asarray(surface.point_data[variable], dtype=float)
+    triangulation = mtri.Triangulation(
+        coordinates[:, 0], coordinates[:, 1], triangles
+    )
+    figure, ax = plt.subplots(figsize=style.figsize, constrained_layout=True)
+    artist = ax.tripcolor(
+        triangulation,
+        np.ma.masked_invalid(values),
+        shading="gouraud",
+        cmap=style.cmap,
+        norm=_norm(values, style.scale),
+        rasterized=True,
+    )
+    if style.colorbar:
+        unit = dataset.zone(zone).units.get(variable)
+        label = colorbar_label or (f"{variable} [{unit}]" if unit else variable)
+        figure.colorbar(artist, ax=ax, pad=0.02).set_label(label)
+    ax.set(title=title or variable, xlabel=labels[0], ylabel=labels[1], aspect="equal")
+    if style.limits is not None:
+        ax.set_xlim(*style.limits)
+        ax.set_ylim(*style.limits)
+
+    if style.reference_body:
+        center = _projected_coordinates(np.zeros((1, 3)), plane_origin, basis)[0]
+        distance = abs(float(np.dot(plane_origin, plane_normal)))
+        for radius in style.reference_radii:
+            if distance < radius:
+                section_radius = np.sqrt(radius**2 - distance**2)
+                ax.add_patch(
+                    Circle(
+                        center,
+                        section_radius,
+                        facecolor="0.35",
+                        edgecolor="white",
+                        zorder=4,
+                    )
+                )
+    if fieldlines:
+        _add_slice_fieldlines(
+            ax,
+            surface,
+            coordinates,
+            triangles,
+            basis,
+            plane_origin,
+            plane_normal,
+            fieldline_style,
+        )
+    return figure, ax
+
+
+def plot_slices3d(
+    dataset: Dataset,
+    variable: str,
+    *,
+    planes: Mapping[str, float] | None = None,
+    zone: int | str = 0,
+    config: Config | str | Path | None = None,
+    style: Plot3DStyle | None = None,
+    plotter: Any | None = None,
+):
+    """Add axis-aligned scalar slices to a composable PyVista scene."""
+    style = style or Plot3DStyle()
+    requested = dict(planes or {"x": 0.0, "y": 0.0, "z": 0.0})
+    if not requested:
+        raise ValueError("planes must contain at least one slice")
+    invalid = sorted(set(requested) - set(_AXES))
+    if invalid:
+        raise ValueError(f"Unknown slice planes: {', '.join(invalid)}")
+    plotter, source, _ = _scene(
+        dataset, zone=zone, config=config, style=style, plotter=plotter
+    )
+    mesh = _variable_mesh(source, variable)
+    scalar_options = _scalar_options(mesh, variable, style)
+    for index, (axis, position) in enumerate(requested.items()):
+        origin = np.zeros(3)
+        normal = np.zeros(3)
+        origin[_AXES[axis]] = float(position)
+        normal[_AXES[axis]] = 1.0
+        surface = _slice_surface(mesh, variable, origin, normal)
+        plotter.add_mesh(
+            surface,
+            scalars=variable,
+            opacity=1.0,
+            show_scalar_bar=index == 0,
+            scalar_bar_args={"title": variable},
+            name=f"batsplot-slice-{axis}",
+            **scalar_options,
+        )
+    return plotter
