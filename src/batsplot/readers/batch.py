@@ -83,6 +83,8 @@ class TecplotBatchBackend:
         if not self.executable.exists():
             raise FileNotFoundError(f"Tecplot batch executable was not found: {self.executable}")
         info = self._inspect(path)
+        if not info.zones:
+            raise ValueError(f"Tecplot reported no zones in {path}")
         if zone is None:
             zone_indices = list(range(len(info.zones)))
         elif isinstance(zone, int):

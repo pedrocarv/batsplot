@@ -8,9 +8,16 @@ from pathlib import Path
 import batsplot as bp
 
 
+def input_path(value: str) -> Path:
+    """Accept either a normal positional path or the convenient ``input=PATH`` form."""
+    if value.startswith("input="):
+        value = value.split("=", 1)[1]
+    return Path(value).expanduser()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("input", type=Path, help="BATS-R-US Tecplot file")
+    parser.add_argument("input", type=input_path, help="BATS-R-US Tecplot file")
     parser.add_argument("--output", type=Path, default=Path("species-panels.png"))
     parser.add_argument("--dpi", type=int, default=300)
     arguments = parser.parse_args()

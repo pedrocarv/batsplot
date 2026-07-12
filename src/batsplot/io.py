@@ -21,7 +21,9 @@ def inspect(
     pltview_executable: str | Path | None = None,
 ) -> FileInfo:
     """Inspect title, variables, units, and zones without loading field data."""
-    path = file.path if isinstance(file, PlotFile) else Path(file)
+    path = (file.path if isinstance(file, PlotFile) else Path(file)).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"BATS-R-US plot file not found: {path}")
     if pltview_executable is None:
         runtime = discover_tecplot_batch()
         if runtime is None:
@@ -53,7 +55,9 @@ def read(
 ) -> Dataset:
     """Read a BATS-R-US Tecplot file into a backend-independent dataset."""
     plot_file: PlotFile | None = file if isinstance(file, PlotFile) else None
-    path = plot_file.path if plot_file else Path(file)
+    path = (plot_file.path if plot_file else Path(file)).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"BATS-R-US plot file not found: {path}")
     if section is None:
         if plot_file is not None:
             section = plot_file.section

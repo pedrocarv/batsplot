@@ -120,6 +120,11 @@ bp.save_figure(figure, "hydrogen-density.png")
 The complete runnable script is
 [`examples/scalar_plot.py`](examples/scalar_plot.py).
 
+```bash
+python examples/scalar_plot.py /path/to/cut.plt
+# The input=/path/to/cut.plt form is also accepted.
+```
+
 ## Species density and pressure panels
 
 `plot_species` converts the stored mass densities from `amu/cm^3` to number
