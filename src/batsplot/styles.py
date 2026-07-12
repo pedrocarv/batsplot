@@ -22,17 +22,28 @@ class PlotStyle:
 
 @dataclass(frozen=True, slots=True)
 class FieldlineStyle:
-    grid_size: int = 400
+    grid_size: int = 600
+    interpolation: str = "linear"
+    smoothing: int = 2
     density: float = 0.8
     color: str = "black"
     linewidth: float = 0.45
     alpha: float = 0.5
     seed_count: int | None = None
     seed_radius: float = 2.5
+    integration_step: float | None = None
+    max_length: float | None = None
 
     def __post_init__(self) -> None:
         if self.grid_size < 2:
             raise ValueError("grid_size must be at least 2")
+        if self.interpolation not in {"linear", "cubic"}:
+            raise ValueError("interpolation must be 'linear' or 'cubic'")
+        if self.smoothing < 0:
+            raise ValueError("smoothing must be zero or greater")
         if self.seed_count is not None and self.seed_count <= 0:
             raise ValueError("seed_count must be positive or None")
-
+        if self.integration_step is not None and self.integration_step <= 0:
+            raise ValueError("integration_step must be positive or None")
+        if self.max_length is not None and self.max_length <= 0:
+            raise ValueError("max_length must be positive or None")

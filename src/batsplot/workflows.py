@@ -101,7 +101,23 @@ def plot_variables(
                 )
             )
             prepared_field = _prepare_field(
-                dataset, selected, section.field, config, geometry, grid_size
+                dataset,
+                selected,
+                section.field,
+                config,
+                geometry,
+                grid_size,
+                str(
+                    field_options.get(
+                        "interpolation",
+                        (fieldline_style or FieldlineStyle()).interpolation,
+                    )
+                ),
+                int(
+                    field_options.get(
+                        "smoothing", (fieldline_style or FieldlineStyle()).smoothing
+                    )
+                ),
             )
 
     axes_by_group: dict[str, list[object]] = defaultdict(list)

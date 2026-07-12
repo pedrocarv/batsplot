@@ -98,6 +98,9 @@ style = bp.PlotStyle(
 )
 
 fieldlines = bp.FieldlineStyle(
+    grid_size=600,
+    interpolation="linear",
+    smoothing=2,
     seed_count=24,
     alpha=0.45,
 )
@@ -124,6 +127,12 @@ The complete runnable script is
 python examples/scalar_plot.py /path/to/cut.plt
 # The input=/path/to/cut.plt form is also accepted.
 ```
+
+Seeded field lines use fourth-order Runge-Kutta integration on a lightly
+smoothed vector grid, producing smooth paths without interpolation overshoot.
+For faster exploratory plots, use
+`FieldlineStyle(grid_size=400, smoothing=0)` instead. Advanced users can tune
+`integration_step` and `max_length`; their defaults adapt to the plot domain.
 
 ## Species density and pressure panels
 

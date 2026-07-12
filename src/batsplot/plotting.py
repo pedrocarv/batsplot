@@ -10,6 +10,7 @@ import warnings
 import matplotlib.colors as colors
 import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
+from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 from matplotlib.patches import Circle, Wedge
 import matplotlib.tri as mtri
@@ -86,12 +87,16 @@ def add_fieldlines(
     config: Config | None = None,
     style: FieldlineStyle | None = None,
     grid_size: int | None = None,
+    interpolation: str | None = None,
+    smoothing: int | None = None,
     density: float | None = None,
     color: str | None = None,
     linewidth: float | None = None,
     alpha: float | None = None,
     seed_count: int | None = None,
     seed_radius: float | None = None,
+    integration_step: float | None = None,
+    max_length: float | None = None,
     _geometry: _PlotGeometry | None = None,
     _prepared: _PreparedField | None = None,
 ) -> object | None:
@@ -99,12 +104,22 @@ def add_fieldlines(
     config = coerce_config(config)
     style = style or FieldlineStyle()
     grid_size = style.grid_size if grid_size is None else grid_size
+    interpolation = style.interpolation if interpolation is None else interpolation
+    if interpolation not in {"linear", "cubic"}:
+        raise ValueError("interpolation must be 'linear' or 'cubic'")
+    smoothing = style.smoothing if smoothing is None else smoothing
+    if smoothing < 0:
+        raise ValueError("smoothing must be zero or greater")
     density = style.density if density is None else density
     color = style.color if color is None else color
     linewidth = style.linewidth if linewidth is None else linewidth
     alpha = style.alpha if alpha is None else alpha
     seed_count = style.seed_count if seed_count is None else seed_count
     seed_radius = style.seed_radius if seed_radius is None else seed_radius
+    integration_step = (
+        style.integration_step if integration_step is None else integration_step
+    )
+    max_length = style.max_length if max_length is None else max_length
     selected = dataset.zone(zone)
     if dataset.section is None:
         raise ValueError("A section is required to choose field components")
@@ -119,7 +134,16 @@ def add_fieldlines(
     geometry = _geometry or _prepare_geometry(dataset, selected, config)
     prepared = _prepared
     if prepared is None:
-        prepared = _prepare_field(dataset, selected, section.field, config, geometry, grid_size)
+        prepared = _prepare_field(
+            dataset,
+            selected,
+            section.field,
+            config,
+            geometry,
+            grid_size,
+            interpolation,
+            smoothing,
+        )
     if prepared is None:
         return None
 
@@ -128,7 +152,6 @@ def add_fieldlines(
         warnings.warn("The interpolated field contains no finite vectors")
         return None
 
-    start_points = None
     if seed_count is not None:
         if seed_count <= 0:
             raise ValueError("seed_count must be positive or None")
@@ -136,21 +159,154 @@ def add_fieldlines(
         start_points = np.column_stack(
             (seed_radius * np.cos(angles), seed_radius * np.sin(angles))
         )
+        return _draw_seeded_fieldlines(
+            ax,
+            prepared,
+            start_points,
+            color=colors.to_rgba(color, alpha),
+            linewidth=linewidth,
+            integration_step=integration_step,
+            max_length=max_length,
+        )
     return ax.streamplot(
         xi,
         yi,
         u,
         v,
-        density=1.0 if start_points is not None else density,
-        start_points=start_points,
+        density=density,
         color=colors.to_rgba(color, alpha),
         linewidth=linewidth,
         arrowstyle="-",
         integration_direction="both",
-        broken_streamlines=False,
-        maxlength=5.0,
+        broken_streamlines=True,
         zorder=3,
     )
+
+
+def _draw_seeded_fieldlines(
+    ax: Axes,
+    field: _PreparedField,
+    start_points: np.ndarray,
+    *,
+    color: tuple[float, float, float, float],
+    linewidth: float,
+    integration_step: float | None,
+    max_length: float | None,
+) -> LineCollection:
+    """Trace seeded field lines with smooth, fixed-arc-length RK4 steps."""
+    dx = float(np.min(np.diff(field.xi)))
+    dy = float(np.min(np.diff(field.yi)))
+    step = integration_step or 0.75 * min(dx, dy)
+    if step <= 0:
+        raise ValueError("integration_step must be positive")
+    domain_length = float(np.ptp(field.xi) + np.ptp(field.yi))
+    length_limit = max_length or 2.0 * domain_length
+    if length_limit <= 0:
+        raise ValueError("max_length must be positive")
+
+    paths = []
+    for start in start_points:
+        forward, closed = _trace_fieldline(field, start, step, length_limit, 1.0)
+        if closed:
+            path = forward
+        else:
+            backward, _ = _trace_fieldline(field, start, step, length_limit, -1.0)
+            path = np.vstack((backward[:0:-1], forward))
+        if len(path) > 1:
+            paths.append(path)
+
+    collection = LineCollection(
+        paths,
+        colors=[color],
+        linewidths=linewidth,
+        zorder=3,
+    )
+    ax.add_collection(collection)
+    return collection
+
+
+def _trace_fieldline(
+    field: _PreparedField,
+    start: np.ndarray,
+    step: float,
+    max_length: float,
+    direction: float,
+) -> tuple[np.ndarray, bool]:
+    """Integrate one direction of a streamline, stopping at holes or boundaries."""
+    point = np.asarray(start, dtype=float)
+    points = [point.copy()]
+    travelled = 0.0
+    # A streamline that returns to its seed is complete. Requiring only a short
+    # departure prevents the integrator from drawing the same closed line over
+    # and over while still avoiding an immediate false match near the seed.
+    minimum_loop_length = 10.0 * step
+    maximum_steps = max(1, int(np.ceil(max_length / step)))
+
+    for _ in range(maximum_steps):
+        k1 = _field_direction(field, point, direction)
+        if k1 is None:
+            break
+        k2 = _field_direction(field, point + 0.5 * step * k1, direction)
+        k3 = _field_direction(
+            field, point + 0.5 * step * (k2 if k2 is not None else k1), direction
+        )
+        k4 = _field_direction(
+            field, point + step * (k3 if k3 is not None else k1), direction
+        )
+        if k2 is None or k3 is None or k4 is None:
+            break
+        next_point = point + (step / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        segment_length = float(np.linalg.norm(next_point - point))
+        if not np.isfinite(segment_length) or segment_length < 1.0e-12:
+            break
+        points.append(next_point.copy())
+        travelled += segment_length
+        point = next_point
+        if travelled >= minimum_loop_length:
+            previous = np.asarray(points[:-10])
+            distances = np.linalg.norm(previous - point, axis=1)
+            matches = np.flatnonzero(distances <= 1.5 * step)
+            if matches.size:
+                points[-1] = previous[matches[-1]].copy()
+                return np.asarray(points), True
+        if travelled >= max_length:
+            break
+    return np.asarray(points), False
+
+
+def _field_direction(
+    field: _PreparedField, point: np.ndarray, direction: float
+) -> np.ndarray | None:
+    """Bilinearly sample and normalize the regular-grid vector field."""
+    x, y = float(point[0]), float(point[1])
+    if x < field.xi[0] or x > field.xi[-1] or y < field.yi[0] or y > field.yi[-1]:
+        return None
+    column = int(np.searchsorted(field.xi, x, side="right") - 1)
+    row = int(np.searchsorted(field.yi, y, side="right") - 1)
+    column = min(max(column, 0), len(field.xi) - 2)
+    row = min(max(row, 0), len(field.yi) - 2)
+    tx = (x - field.xi[column]) / (field.xi[column + 1] - field.xi[column])
+    ty = (y - field.yi[row]) / (field.yi[row + 1] - field.yi[row])
+
+    def sample(values: np.ndarray) -> float | None:
+        corners = values[row : row + 2, column : column + 2]
+        if not np.isfinite(corners).all():
+            return None
+        return float(
+            (1.0 - tx) * (1.0 - ty) * corners[0, 0]
+            + tx * (1.0 - ty) * corners[0, 1]
+            + (1.0 - tx) * ty * corners[1, 0]
+            + tx * ty * corners[1, 1]
+        )
+
+    u = sample(field.u)
+    v = sample(field.v)
+    if u is None or v is None:
+        return None
+    magnitude = float(np.hypot(u, v))
+    if not np.isfinite(magnitude) or magnitude <= 1.0e-30:
+        return None
+    return direction * np.asarray((u / magnitude, v / magnitude))
 
 
 def _prepare_field(
@@ -160,6 +316,8 @@ def _prepare_field(
     config: Config,
     geometry: _PlotGeometry,
     grid_size: int,
+    interpolation: str = "linear",
+    smoothing: int = 2,
 ) -> _PreparedField | None:
     """Interpolate a configured vector field for reuse on one or more axes."""
     component_names = tuple(config.canonical_name(name) for name in field_names)
@@ -179,10 +337,19 @@ def _prepare_field(
     if triangulation is None:
         warnings.warn("Field-line overlays currently require a finite-element cut zone")
         return None
-    try:
-        interpolate_x = mtri.LinearTriInterpolator(triangulation, field_x)
-        interpolate_y = mtri.LinearTriInterpolator(triangulation, field_y)
-    except (RuntimeError, ValueError):
+
+    def make_interpolators(current, values_x, values_y):
+        if interpolation == "cubic":
+            return (
+                mtri.CubicTriInterpolator(current, values_x, kind="geom"),
+                mtri.CubicTriInterpolator(current, values_y, kind="geom"),
+            )
+        return (
+            mtri.LinearTriInterpolator(current, values_x),
+            mtri.LinearTriInterpolator(current, values_y),
+        )
+
+    def make_safe_triangulation():
         finite = (
             np.isfinite(flat_x)
             & np.isfinite(flat_y)
@@ -196,21 +363,51 @@ def _prepare_field(
         )
         if unique_coordinates.shape[0] < 3:
             warnings.warn("Field-line interpolation needs at least three unique points")
-            return None
-        triangulation = mtri.Triangulation(
+            return None, None, None
+        safe_triangulation = mtri.Triangulation(
             unique_coordinates[:, 0], unique_coordinates[:, 1]
         )
-        flat_mask = mtri.TriAnalyzer(triangulation).get_flat_tri_mask(
+        flat_mask = mtri.TriAnalyzer(safe_triangulation).get_flat_tri_mask(
             min_circle_ratio=1.0e-12
         )
         if flat_mask is not None:
-            triangulation.set_mask(flat_mask)
-        interpolate_x = mtri.LinearTriInterpolator(
-            triangulation, field_x[finite][unique_indices]
+            safe_triangulation.set_mask(flat_mask)
+        return (
+            safe_triangulation,
+            field_x[finite][unique_indices],
+            field_y[finite][unique_indices],
         )
-        interpolate_y = mtri.LinearTriInterpolator(
-            triangulation, field_y[finite][unique_indices]
-        )
+
+    if interpolation == "cubic":
+        triangulation, safe_x, safe_y = make_safe_triangulation()
+        if triangulation is None:
+            return None
+        try:
+            interpolate_x, interpolate_y = make_interpolators(
+                triangulation, safe_x, safe_y
+            )
+        except (RuntimeError, ValueError) as exc:
+            warnings.warn(
+                f"Cubic field interpolation failed ({exc}); using linear interpolation"
+            )
+            interpolate_x = mtri.LinearTriInterpolator(triangulation, safe_x)
+            interpolate_y = mtri.LinearTriInterpolator(triangulation, safe_y)
+    else:
+        try:
+            interpolate_x, interpolate_y = make_interpolators(
+                triangulation, field_x, field_y
+            )
+        except (RuntimeError, ValueError):
+            triangulation, safe_x, safe_y = make_safe_triangulation()
+            if triangulation is None:
+                return None
+            try:
+                interpolate_x, interpolate_y = make_interpolators(
+                    triangulation, safe_x, safe_y
+                )
+            except (RuntimeError, ValueError) as exc:
+                warnings.warn(f"Could not interpolate field lines: {exc}")
+                return None
     try:
         xi = np.linspace(float(np.nanmin(geometry.x)), float(np.nanmax(geometry.x)), grid_size)
         yi = np.linspace(float(np.nanmin(geometry.y)), float(np.nanmax(geometry.y)), grid_size)
@@ -220,7 +417,34 @@ def _prepare_field(
     except (RuntimeError, ValueError) as exc:
         warnings.warn(f"Could not interpolate field lines: {exc}")
         return None
+    if smoothing:
+        u = _smooth_regular_grid(u, smoothing)
+        v = _smooth_regular_grid(v, smoothing)
     return _PreparedField(xi=xi, yi=yi, u=u, v=v)
+
+
+def _smooth_regular_grid(values: np.ndarray, passes: int) -> np.ndarray:
+    """Apply a small NaN-aware binomial filter without filling domain holes."""
+    result = np.asarray(values, dtype=float)
+    valid = np.isfinite(result)
+    weights_1d = (1.0, 2.0, 1.0)
+    for _ in range(passes):
+        padded_values = np.pad(np.where(valid, result, 0.0), 1, mode="edge")
+        padded_valid = np.pad(valid.astype(float), 1, mode="edge")
+        total = np.zeros_like(result)
+        weight = np.zeros_like(result)
+        for row, row_weight in enumerate(weights_1d):
+            for column, column_weight in enumerate(weights_1d):
+                current_weight = row_weight * column_weight
+                window = (
+                    slice(row, row + result.shape[0]),
+                    slice(column, column + result.shape[1]),
+                )
+                total += current_weight * padded_values[window]
+                weight += current_weight * padded_valid[window]
+        result = np.divide(total, weight, out=np.full_like(total, np.nan), where=weight > 0)
+        result[~valid] = np.nan
+    return result
 
 
 def _coordinates(dataset: Dataset, zone: Zone, config: Config) -> tuple[np.ndarray, np.ndarray, str, str]:
@@ -385,7 +609,23 @@ def plot_species(
                 )
             )
             prepared_field = _prepare_field(
-                dataset, zone, section.field, config, geometry, grid_size
+                dataset,
+                zone,
+                section.field,
+                config,
+                geometry,
+                grid_size,
+                str(
+                    fieldline_options.get(
+                        "interpolation",
+                        (fieldline_style or FieldlineStyle()).interpolation,
+                    )
+                ),
+                int(
+                    fieldline_options.get(
+                        "smoothing", (fieldline_style or FieldlineStyle()).smoothing
+                    )
+                ),
             )
     for row, quantity in enumerate(quantities):
         row_artists = []

@@ -34,7 +34,7 @@ def main() -> None:
         "density.H+",
         style=bp.PlotStyle(scale="log", limits=(-20.0, 20.0)),
         fieldlines=True,
-        fieldline_style=bp.FieldlineStyle(seed_count=200, alpha=0.45),
+        fieldline_style=bp.FieldlineStyle(seed_count=24, alpha=0.45),
         title="H+ Mass Density",
         colorbar_label="Mass density [amu cm$^{-3}$]",
     )

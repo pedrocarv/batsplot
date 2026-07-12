@@ -41,6 +41,15 @@ def _add_plot_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-limits", action="store_true")
     parser.add_argument("--fieldlines", action="store_true")
     parser.add_argument("--fieldline-count", type=int)
+    parser.add_argument("--fieldline-grid-size", type=int, default=600)
+    parser.add_argument(
+        "--fieldline-interpolation",
+        choices=("linear", "cubic"),
+        default="linear",
+    )
+    parser.add_argument("--fieldline-smoothing", type=int, default=2)
+    parser.add_argument("--fieldline-step", type=float)
+    parser.add_argument("--fieldline-max-length", type=float)
     parser.add_argument("--dpi", type=int, default=300)
 
 
@@ -58,7 +67,14 @@ def _styles(arguments: argparse.Namespace) -> tuple[PlotStyle, FieldlineStyle]:
     limits = None if arguments.no_limits else tuple(arguments.limits)
     return (
         PlotStyle(cmap=arguments.cmap, scale=arguments.scale, limits=limits),
-        FieldlineStyle(seed_count=arguments.fieldline_count),
+        FieldlineStyle(
+            grid_size=arguments.fieldline_grid_size,
+            interpolation=arguments.fieldline_interpolation,
+            smoothing=arguments.fieldline_smoothing,
+            seed_count=arguments.fieldline_count,
+            integration_step=arguments.fieldline_step,
+            max_length=arguments.fieldline_max_length,
+        ),
     )
 
 
