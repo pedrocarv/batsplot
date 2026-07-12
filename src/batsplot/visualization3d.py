@@ -482,3 +482,136 @@ def plot_slices3d(
             **scalar_options,
         )
     return plotter
+
+
+def plot_isosurface(
+    dataset: Dataset,
+    variable: str,
+    *,
+    levels: float | Sequence[float],
+    opacity: float = 0.65,
+    zone: int | str = 0,
+    config: Config | str | Path | None = None,
+    style: Plot3DStyle | None = None,
+    plotter: Any | None = None,
+):
+    """Add one or more scalar isosurfaces to a composable PyVista scene."""
+    if not 0 <= opacity <= 1:
+        raise ValueError("opacity must be between zero and one")
+    requested = np.atleast_1d(np.asarray(levels, dtype=float))
+    if requested.size == 0 or not np.isfinite(requested).all():
+        raise ValueError("levels must contain at least one finite value")
+    style = style or Plot3DStyle()
+    plotter, source, _ = _scene(
+        dataset, zone=zone, config=config, style=style, plotter=plotter
+    )
+    mesh = _variable_mesh(source, variable)
+    values = np.asarray(mesh.point_data[variable], dtype=float)
+    finite = values[np.isfinite(values)]
+    outside = requested[(requested < finite.min()) | (requested > finite.max())]
+    if outside.size:
+        raise ValueError(
+            f"Isosurface levels {outside.tolist()} are outside the finite "
+            f"{variable!r} range {float(finite.min())}..{float(finite.max())}"
+        )
+    contours = mesh.contour(isosurfaces=requested, scalars=variable)
+    if contours.n_points == 0:
+        raise ValueError("The requested isosurface produced no geometry")
+    plotter.add_mesh(
+        contours,
+        scalars=variable,
+        opacity=opacity,
+        smooth_shading=True,
+        scalar_bar_args={"title": variable},
+        name=f"batsplot-isosurface-{variable}",
+        **_scalar_options(mesh, variable, style),
+    )
+    return plotter
+
+
+def _fibonacci_sphere(
+    count: int, radius: float, center: Sequence[float]
+) -> np.ndarray:
+    if count <= 0:
+        raise ValueError("seed_count must be positive")
+    if radius <= 0:
+        raise ValueError("seed_radius must be positive")
+    center_array = np.asarray(center, dtype=float)
+    if center_array.shape != (3,):
+        raise ValueError("seed_center must contain three values")
+    indices = np.arange(count, dtype=float) + 0.5
+    z = 1.0 - 2.0 * indices / count
+    radial = np.sqrt(np.maximum(0.0, 1.0 - z * z))
+    golden_angle = np.pi * (3.0 - np.sqrt(5.0))
+    azimuth = indices * golden_angle
+    points = np.column_stack(
+        (radial * np.cos(azimuth), radial * np.sin(azimuth), z)
+    )
+    return center_array + radius * points
+
+
+def plot_fieldlines3d(
+    dataset: Dataset,
+    *,
+    seed_count: int = 64,
+    seed_radius: float = 2.5,
+    seed_center: Sequence[float] = (0.0, 0.0, 0.0),
+    max_length: float | None = None,
+    line_width: float = 1.0,
+    color: str = "black",
+    tube_radius: float | None = None,
+    zone: int | str = 0,
+    config: Config | str | Path | None = None,
+    style: Plot3DStyle | None = None,
+    plotter: Any | None = None,
+):
+    """Trace magnetic field lines from a Fibonacci-distributed seed sphere."""
+    if line_width <= 0:
+        raise ValueError("line_width must be positive")
+    if tube_radius is not None and tube_radius <= 0:
+        raise ValueError("tube_radius must be positive or None")
+    style = style or Plot3DStyle()
+    plotter, source, _ = _scene(
+        dataset, zone=zone, config=config, style=style, plotter=plotter
+    )
+    mesh = _require_field(source)
+    vectors = np.asarray(mesh.point_data[_FIELD_VECTOR], dtype=float)
+    magnitude = np.linalg.norm(vectors, axis=1)
+    direction = np.zeros_like(vectors)
+    valid = np.isfinite(magnitude) & (magnitude > 0)
+    direction[valid] = vectors[valid] / magnitude[valid, None]
+    mesh.point_data[_FIELD_DIRECTION] = direction
+
+    pv = _pyvista()
+    seeds = pv.PolyData(_fibonacci_sphere(seed_count, seed_radius, seed_center))
+    diagonal = float(mesh.length)
+    limit = 2.0 * diagonal if max_length is None else float(max_length)
+    if limit <= 0:
+        raise ValueError("max_length must be positive or None")
+    streamlines = mesh.streamlines_from_source(
+        seeds,
+        vectors=_FIELD_DIRECTION,
+        integrator_type=45,
+        integration_direction="both",
+        initial_step_length=max(diagonal / 1000.0, 1.0e-6),
+        min_step_length=max(diagonal / 10000.0, 1.0e-7),
+        max_step_length=max(diagonal / 100.0, 1.0e-5),
+        step_unit="l",
+        max_steps=10000,
+        terminal_speed=1.0e-12,
+        compute_vorticity=False,
+        max_length=limit,
+    )
+    if streamlines.n_points == 0:
+        raise ValueError(
+            "No magnetic field lines reached the mesh from the requested seed sphere"
+        )
+    rendered = streamlines.tube(radius=tube_radius) if tube_radius else streamlines
+    plotter.add_mesh(
+        rendered,
+        color=color,
+        line_width=line_width,
+        render_lines_as_tubes=tube_radius is None,
+        name="batsplot-fieldlines",
+    )
+    return plotter

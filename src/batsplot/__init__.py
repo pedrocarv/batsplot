@@ -78,6 +78,20 @@ def plot_slices3d(*args, **kwargs):
     return plot_orthogonal_slices(*args, **kwargs)
 
 
+def plot_isosurface(*args, **kwargs):
+    """Add scalar isosurfaces to a PyVista scene."""
+    from batsplot.visualization3d import plot_isosurface as plot_3d_isosurface
+
+    return plot_3d_isosurface(*args, **kwargs)
+
+
+def plot_fieldlines3d(*args, **kwargs):
+    """Add three-dimensional magnetic field lines to a PyVista scene."""
+    from batsplot.visualization3d import plot_fieldlines3d as plot_3d_fieldlines
+
+    return plot_3d_fieldlines(*args, **kwargs)
+
+
 __all__ = [
     "Config",
     "Dataset",
@@ -98,6 +112,8 @@ __all__ = [
     "inspect",
     "parse_filename",
     "plot",
+    "plot_fieldlines3d",
+    "plot_isosurface",
     "plot_slice",
     "plot_slices3d",
     "plot_species",
