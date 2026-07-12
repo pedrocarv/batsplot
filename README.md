@@ -34,6 +34,12 @@ The project is currently installed directly from GitHub:
 python -m pip install git+https://github.com/pedrocarv/batsplot.git
 ```
 
+Install the optional PyVista/VTK backend for three-dimensional visualization:
+
+```bash
+python -m pip install "batsplot[visualization3d] @ git+https://github.com/pedrocarv/batsplot.git"
+```
+
 For development:
 
 ```bash
@@ -133,6 +139,103 @@ smoothed vector grid, producing smooth paths without interpolation overshoot.
 For faster exploratory plots, use
 `FieldlineStyle(grid_size=400, smoothing=0)` instead. Advanced users can tune
 `integration_step` and `max_length`; their defaults adapt to the plot domain.
+
+## Three-dimensional visualization
+
+The optional PyVista backend extracts publication-style planar cuts and builds
+interactive 3-D scenes from finite-element brick files. Load only the scalar
+fields you need, but retain connectivity. Add `include_field=True` when the
+image needs magnetic field lines:
+
+```python
+data = bp.read(
+    "3d__var_3_t00002500_n00055550.plt",
+    variables=["density"],
+    include_field=True,
+    include_connectivity=True,
+    cache=True,
+)
+```
+
+Extract any axis-aligned plane as a normal Matplotlib figure:
+
+```python
+figure, ax = bp.plot_slice(
+    data,
+    "density",
+    plane="z",
+    value=0.0,
+    fieldlines=True,
+    style=bp.PlotStyle(scale="log", limits=(-20, 20)),
+    fieldline_style=bp.FieldlineStyle(seed_count=24),
+)
+bp.save_figure(figure, "slice3d.png")
+```
+
+Use `origin=(x, y, z)` and `normal=(nx, ny, nz)` instead of `plane` and
+`value` for an oblique cut.
+
+![Planar density slice extracted from a 3-D file](docs/images/3d-slice.png)
+
+The 3-D functions return a PyVista `Plotter`. They can create a scene or add a
+layer to an existing one:
+
+```python
+style3d = bp.Plot3DStyle(scale="log", background="white")
+
+scene = bp.plot_slices3d(
+    data,
+    "density",
+    planes={"y": 0.0, "z": 0.0},
+    opacity=0.65,
+    style=style3d,
+)
+bp.plot_isosurface(
+    data,
+    "density",
+    levels=[20.0],
+    opacity=0.3,
+    style=style3d,
+    plotter=scene,
+)
+bp.plot_fieldlines3d(
+    data,
+    seed_count=64,
+    seed_radius=2.5,
+    tube_radius=0.03,
+    style=style3d,
+    plotter=scene,
+)
+
+bp.save_scene(scene, "scene3d.png")
+# Or explore it interactively with scene.show().
+```
+
+![Composed slices, isosurface, and field lines](docs/images/3d-scene.png)
+
+Volume rendering automatically resamples the unstructured grid onto an
+aspect-preserving uniform grid. The default longest-axis resolution of 192
+bounds memory use; use `bounds=(xmin, xmax, ymin, ymax, zmin, zmax)` to focus
+on a smaller region. A physical `threshold` makes lower-valued background
+plasma transparent:
+
+```python
+volume = bp.plot_volume(
+    data,
+    "density",
+    resolution=192,
+    bounds=(-30.0, 30.0, -30.0, 30.0, -30.0, 30.0),
+    opacity="sigmoid",
+    threshold=6.0,
+    style=bp.Plot3DStyle(scale="log", background="black", foreground="white"),
+)
+bp.save_scene(volume, "volume3d.png")
+```
+
+![Bounded-memory density volume rendering](docs/images/3d-volume.png)
+
+Runnable examples are provided in `examples/slice3d.py`, `slices3d.py`,
+`isosurface3d.py`, `fieldlines3d.py`, `volume3d.py`, and `scene3d.py`.
 
 ## Species density and pressure panels
 
@@ -374,14 +477,12 @@ The same paths can be provided through `BATSPLOT_TECPLOT_BATCH` and
 
 ## Current scope
 
-The current release has been validated with `y=0` and `z=0` finite-element
-quadrilateral cuts and a 4.1-million-point 3-D brick file. The reader preserves
-nodal versus cell-centered locations, handles ordered data and multiple zones,
-and can stream selected 3-D fields without retaining connectivity.
-
-Scalar and panel plotting currently require a two-dimensional cut. A 3-D brick
-dataset can be inspected, cached, and used for numerical analysis, but it must
-be sliced or projected to a 2-D mesh before passing it to the plotting API.
+The current release supports `y=0` and `z=0` finite-element quadrilateral cuts
+and single-zone FEBrick 3-D visualization. The reader preserves nodal versus
+cell-centered locations, handles ordered data and multiple zones, and can
+stream selected 3-D fields without retaining connectivity when visualization
+is not needed. Three-dimensional CLI commands and animation are not yet part of
+the public interface.
 
 The sample `.plt` data are intentionally not stored in Git. The images above
 were generated from a local BATS-R-US output file and are included only as usage

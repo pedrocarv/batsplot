@@ -5,7 +5,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Nothing yet.
+### Added
+
+- Optional PyVista/VTK visualization of 3-D FEBrick datasets.
+- Axis-aligned and oblique Matplotlib slices extracted from 3-D meshes.
+- Composable orthogonal slices, isosurfaces, RK45 magnetic field lines, and
+  bounded-memory volume rendering with interactive and PNG output.
 
 ## [0.1.0] - 2026-07-11
 
