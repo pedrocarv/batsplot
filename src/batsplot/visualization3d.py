@@ -70,16 +70,21 @@ def _build_mesh(
     selected = _selected_zone(dataset, zone)
     coordinate_names = _coordinate_names(dataset, resolved_config)
     try:
-        coordinates = [np.asarray(selected[name], dtype=float).ravel() for name in coordinate_names]
+        coordinate_arrays = [np.asarray(selected[name]).ravel() for name in coordinate_names]
     except KeyError as exc:
         raise ValueError(
             "The 3-D coordinate variables were not loaded; reread the file with its "
             "configured X, Y, and Z coordinates"
         ) from exc
-    if len({values.size for values in coordinates}) != 1:
+    if len({values.size for values in coordinate_arrays}) != 1:
         raise ValueError("The 3-D coordinate arrays must have identical lengths")
-    points = np.column_stack(coordinates)
-    connectivity = np.ascontiguousarray(selected.connectivity, dtype=np.int64)
+    # Rendering does not benefit from float64 coordinates, and filling the compact
+    # array column-by-column avoids a second full-size coordinate temporary.
+    points = np.empty((coordinate_arrays[0].size, 3), dtype=np.float32)
+    for index, values in enumerate(coordinate_arrays):
+        points[:, index] = values
+
+    connectivity = np.ascontiguousarray(selected.connectivity, dtype=pv.ID_TYPE)
     nodes_per_cell = connectivity.shape[1]
     zone_type = selected.zone_type.lower()
     if nodes_per_cell == 8 and "brick" in zone_type:
@@ -92,15 +97,22 @@ def _build_mesh(
             f"got {selected.zone_type!r} with {nodes_per_cell} nodes per element"
         )
 
+    cell_types = np.full(len(connectivity), cell_type, dtype=np.uint8)
     if hasattr(pv.CellArray, "from_regular_cells"):
-        cells = pv.CellArray.from_regular_cells(connectivity, deep=False).cells
-    else:  # pragma: no cover - compatibility with the minimum supported PyVista
+        cells = pv.CellArray.from_regular_cells(connectivity, deep=False)
+        # Set the modern offsets/connectivity representation directly. Passing the
+        # legacy flattened cell array to UnstructuredGrid duplicates hundreds of
+        # MiB for representative BATS-R-US meshes.
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+
+        mesh = pv.UnstructuredGrid()
+        mesh.SetPoints(pv.vtk_points(points, deep=False))
+        mesh.SetCells(numpy_to_vtk(cell_types, deep=False), cells)
+    else:  # pragma: no cover - compatibility with older PyVista releases
         legacy = np.empty((len(connectivity), nodes_per_cell + 1), dtype=np.int64)
         legacy[:, 0] = nodes_per_cell
         legacy[:, 1:] = connectivity
-        cells = legacy.ravel()
-    cell_types = np.full(len(connectivity), cell_type, dtype=np.uint8)
-    mesh = pv.UnstructuredGrid(cells, cell_types, points)
+        mesh = pv.UnstructuredGrid(legacy.ravel(), cell_types, points)
 
     coordinate_set = set(coordinate_names)
     for name, values in selected.arrays.items():
@@ -120,17 +132,11 @@ def _build_mesh(
             mesh.cell_data[name] = array
 
     field_names = _section(dataset, resolved_config).field
-    if field_names:
-        canonical = tuple(resolved_config.canonical_name(name) for name in field_names)
-        if all(name in selected.arrays for name in canonical):
-            locations = {selected.location(name) for name in canonical}
-            if len(locations) != 1:
-                raise ValueError("Magnetic-field components must share one value location")
-            vectors = np.column_stack(
-                [np.asarray(selected[name], dtype=float).ravel() for name in canonical]
-            )
-            target = mesh.point_data if locations == {"nodal"} else mesh.cell_data
-            target[_FIELD_VECTOR] = vectors
+    mesh._batsplot_field_components = (
+        tuple(resolved_config.canonical_name(name) for name in field_names)
+        if field_names
+        else ()
+    )
     return mesh
 
 
@@ -196,6 +202,24 @@ def _scalar_options(mesh, variable: str, style: Plot3DStyle) -> dict[str, object
 
 
 def _require_field(mesh):
+    if _FIELD_VECTOR not in mesh.point_data and _FIELD_VECTOR not in mesh.cell_data:
+        components = getattr(mesh, "_batsplot_field_components", ())
+        if len(components) == 3:
+            point_components = all(name in mesh.point_data for name in components)
+            cell_components = all(name in mesh.cell_data for name in components)
+            loaded_locations = {
+                "point" if name in mesh.point_data else "cell"
+                for name in components
+                if name in mesh.point_data or name in mesh.cell_data
+            }
+            if len(loaded_locations) > 1:
+                raise ValueError("Magnetic-field components must share one value location")
+            if point_components or cell_components:
+                source = mesh.point_data if point_components else mesh.cell_data
+                vectors = np.empty((len(source[components[0]]), 3), dtype=np.float32)
+                for index, name in enumerate(components):
+                    vectors[:, index] = np.asarray(source[name]).ravel()
+                source[_FIELD_VECTOR] = vectors
     if _FIELD_VECTOR not in mesh.point_data:
         if _FIELD_VECTOR in mesh.cell_data:
             mesh = mesh.cell_data_to_point_data(pass_cell_data=True)
@@ -605,7 +629,7 @@ def plot_fieldlines3d(
         dataset, zone=zone, config=config, style=style, plotter=plotter
     )
     mesh = _require_field(source)
-    vectors = np.asarray(mesh.point_data[_FIELD_VECTOR], dtype=float)
+    vectors = np.asarray(mesh.point_data[_FIELD_VECTOR], dtype=np.float32)
     magnitude = np.linalg.norm(vectors, axis=1)
     direction = np.zeros_like(vectors)
     valid = np.isfinite(magnitude) & (magnitude > 0)
