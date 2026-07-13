@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Mapping, Sequence
+import warnings
 
 from batsplot.cache import cache_path, load_dataset, save_dataset
 from batsplot.catalog import PlotFile, parse_filename
@@ -12,7 +13,8 @@ from batsplot.config import Config, coerce_config
 from batsplot.model import Dataset
 from batsplot.readers import PyTecplotBackend, TecplotBatchBackend, TecplotSubprocessBackend
 from batsplot.readers.batch import discover_tecplot_batch
-from batsplot.readers.pltview import FileInfo, inspect_plt
+from batsplot.readers.metadata import FileInfo
+from batsplot.readers.native import inspect_native
 
 
 def inspect(
@@ -24,15 +26,16 @@ def inspect(
     path = (file.path if isinstance(file, PlotFile) else Path(file)).expanduser()
     if not path.is_file():
         raise FileNotFoundError(f"BATS-R-US plot file not found: {path}")
-    if pltview_executable is None:
-        runtime = discover_tecplot_batch()
-        if runtime is None:
-            raise RuntimeError(
-                "Tecplot pltview was not found. Supply pltview_executable or set "
-                "BATSPLOT_PLTVIEW."
-            )
-        pltview_executable = runtime[1]
-    return inspect_plt(path, pltview_executable)
+    if pltview_executable is not None:
+        warnings.warn(
+            "pltview_executable is deprecated; batsplot now inspects TDV112 files natively",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        from batsplot.readers.pltview import inspect_plt
+
+        return inspect_plt(path, pltview_executable)
+    return inspect_native(path)
 
 
 def read(
