@@ -6,9 +6,14 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import struct
-from typing import BinaryIO
+from typing import BinaryIO, Sequence
 
+import numpy as np
+
+from batsplot.config import Config
+from batsplot.model import Dataset, Zone
 from batsplot.readers.metadata import FileInfo, ZoneInfo
+from batsplot.variables import unit_from_name
 
 
 _MAGIC = b"#!TDV112"
@@ -27,6 +32,14 @@ _ZONE_TYPES = {
     6: "Polygon",
     7: "Polyhedron",
 }
+_DATA_TYPES = {
+    1: np.dtype("f4"),
+    2: np.dtype("f8"),
+    3: np.dtype("i4"),
+    4: np.dtype("i2"),
+    5: np.dtype("u1"),
+}
+_NODES_PER_ELEMENT = {1: 2, 2: 3, 3: 4, 4: 4, 5: 8}
 
 
 class NativePltError(ValueError):
@@ -90,6 +103,18 @@ class _BinaryCursor:
                 )
             values.append(codepoint)
         raise self._error(f"{context} exceeds {_MAX_STRING_LENGTH} characters")
+
+    def read_array(self, dtype: np.dtype, count: int, context: str) -> np.ndarray:
+        offset = self.tell()
+        file_dtype = dtype.newbyteorder(self.endian)
+        values = np.fromfile(self.stream, dtype=file_dtype, count=count)
+        if values.size != count:
+            raise self._error(
+                f"file ended while reading {context}; expected {count} values, "
+                f"got {values.size}",
+                offset=offset,
+            )
+        return values.astype(dtype.newbyteorder("="), copy=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,3 +332,214 @@ def inspect_native(path: str | Path) -> FileInfo:
     path = Path(path)
     with path.open("rb") as stream:
         return _parse_header(stream, path).public_info()
+
+
+def _selected_zone_indices(
+    zones: tuple[_ZoneHeader, ...], selector: int | str | None
+) -> set[int]:
+    if selector is None:
+        return set(range(len(zones)))
+    if isinstance(selector, int):
+        if selector < 0 or selector >= len(zones):
+            raise IndexError(f"Zone index {selector} is outside 0..{len(zones) - 1}")
+        return {selector}
+    for zone in zones:
+        if zone.name == selector:
+            return {zone.index}
+    raise KeyError(f"Zone {selector!r} not found")
+
+
+def _read_data_header(
+    cursor: _BinaryCursor, header: _FileHeader, zone: _ZoneHeader
+) -> tuple[tuple[np.dtype, ...], tuple[bool, ...], tuple[int, ...], int]:
+    marker_offset = cursor.tell()
+    marker = cursor.read_f32(f"zone {zone.index} data marker")
+    if not _marker_is(marker, _ZONE_MARKER):
+        raise cursor._error(
+            f"invalid zone-data marker {marker!r}; expected {_ZONE_MARKER}",
+            offset=marker_offset,
+        )
+    data_types: list[np.dtype] = []
+    for variable in range(len(header.variables)):
+        code = cursor.read_i32(f"zone {zone.index} variable {variable} data type")
+        if code == 6:
+            raise cursor._error("bit-packed TDV112 variables are not supported")
+        try:
+            data_types.append(_DATA_TYPES[code])
+        except KeyError as exc:
+            raise cursor._error(f"unsupported TDV112 data type code {code}") from exc
+
+    has_passive = cursor.read_i32(f"zone {zone.index} passive-variable flag")
+    if has_passive not in {0, 1}:
+        raise cursor._error(f"invalid passive-variable flag {has_passive}")
+    passive = (
+        tuple(
+            bool(cursor.read_i32(f"zone {zone.index} variable {index} passive flag"))
+            for index in range(len(header.variables))
+        )
+        if has_passive
+        else (False,) * len(header.variables)
+    )
+
+    has_sharing = cursor.read_i32(f"zone {zone.index} variable-sharing flag")
+    if has_sharing not in {0, 1}:
+        raise cursor._error(f"invalid variable-sharing flag {has_sharing}")
+    sharing = (
+        tuple(
+            cursor.read_i32(f"zone {zone.index} variable {index} sharing source")
+            for index in range(len(header.variables))
+        )
+        if has_sharing
+        else (-1,) * len(header.variables)
+    )
+    connectivity_sharing = cursor.read_i32(
+        f"zone {zone.index} connectivity-sharing source"
+    )
+    for index, source in enumerate(sharing):
+        if source >= zone.index or source < -1:
+            raise cursor._error(
+                f"zone {zone.index} variable {index} has invalid sharing source {source}"
+            )
+    if connectivity_sharing >= zone.index or connectivity_sharing < -1:
+        raise cursor._error(
+            f"zone {zone.index} has invalid connectivity-sharing source "
+            f"{connectivity_sharing}"
+        )
+    for index, (is_passive, source) in enumerate(zip(passive, sharing, strict=True)):
+        if is_passive and source != -1:
+            raise cursor._error(
+                f"zone {zone.index} variable {index} is both passive and shared"
+            )
+        if not is_passive and source == -1:
+            cursor.read_f64(f"zone {zone.index} variable {index} minimum")
+            cursor.read_f64(f"zone {zone.index} variable {index} maximum")
+    return tuple(data_types), passive, sharing, connectivity_sharing
+
+
+class NativePltBackend:
+    """Read supported TDV112 finite-element data without Tecplot."""
+
+    def read(
+        self,
+        path: Path,
+        *,
+        zone: int | str | None,
+        variables: Sequence[str] | None,
+        include_connectivity: bool,
+        config: Config,
+        section: str | None,
+    ) -> Dataset:
+        with path.open("rb") as stream:
+            header = _parse_header(stream, path)
+            if header.file_type != 0:
+                raise NativePltError(
+                    f"{path}: only full TDV112 grid-and-solution files are supported"
+                )
+            selected_indices = _selected_zone_indices(header.zones, zone)
+            requested_sources = (
+                None if variables is None else {config.source_name(name) for name in variables}
+            )
+            if requested_sources is not None:
+                missing = requested_sources - set(header.variables)
+                if missing:
+                    available = ", ".join(header.variables)
+                    raise KeyError(
+                        f"Variables not found: {', '.join(sorted(missing))}. "
+                        f"Available source names: {available}"
+                    )
+
+            zone_values: list[list[np.ndarray | None]] = []
+            zone_connectivity: list[np.ndarray | None] = []
+            result_zones: list[Zone] = []
+            for zone_header in header.zones:
+                if zone_header.zone_type_code != 3:
+                    raise NativePltError(
+                        f"{path}: zone {zone_header.index} is {zone_header.zone_type}; "
+                        "native reading currently supports FEQuad only"
+                    )
+                cursor = _BinaryCursor(stream, path)
+                cursor.endian = header.endian
+                data_types, passive, sharing, connectivity_sharing = _read_data_header(
+                    cursor, header, zone_header
+                )
+                values_for_zone: list[np.ndarray | None] = []
+                for index, dtype in enumerate(data_types):
+                    if passive[index]:
+                        values_for_zone.append(None)
+                        continue
+                    if sharing[index] != -1:
+                        values_for_zone.append(zone_values[sharing[index]][index])
+                        continue
+                    count = (
+                        zone_header.num_points
+                        if zone_header.value_locations[index] == "nodal"
+                        else zone_header.num_elements
+                    )
+                    values_for_zone.append(
+                        cursor.read_array(
+                            dtype, count, f"zone {zone_header.index} variable {index} data"
+                        )
+                    )
+
+                connectivity_count = zone_header.num_elements * 4
+                if connectivity_sharing == -1:
+                    connectivity = cursor.read_array(
+                        np.dtype("i4"),
+                        connectivity_count,
+                        f"zone {zone_header.index} connectivity",
+                    ).reshape(zone_header.num_elements, 4)
+                else:
+                    connectivity = zone_connectivity[connectivity_sharing]
+                zone_values.append(values_for_zone)
+                zone_connectivity.append(connectivity)
+
+                if zone_header.index not in selected_indices:
+                    continue
+                arrays: dict[str, np.ndarray] = {}
+                original_names: dict[str, str] = {}
+                units: dict[str, str] = {}
+                value_locations: dict[str, str] = {}
+                for index, source_name in enumerate(header.variables):
+                    if requested_sources is not None and source_name not in requested_sources:
+                        continue
+                    values = values_for_zone[index]
+                    if values is None:
+                        if requested_sources is not None:
+                            raise ValueError(
+                                f"Variable {source_name!r} is passive in zone "
+                                f"{zone_header.name!r} and has no values"
+                            )
+                        continue
+                    canonical = config.canonical_name(source_name)
+                    arrays[canonical] = values
+                    original_names[canonical] = source_name
+                    value_locations[canonical] = zone_header.value_locations[index]
+                    unit = unit_from_name(source_name)
+                    if unit is not None:
+                        units[canonical] = unit
+
+                if section is not None and section in config.sections:
+                    for source_name in config.section(section).flip:
+                        canonical = config.canonical_name(source_name)
+                        if canonical in arrays:
+                            arrays[canonical] = -arrays[canonical]
+                result_zones.append(
+                    Zone(
+                        name=zone_header.name,
+                        arrays=arrays,
+                        connectivity=connectivity if include_connectivity else None,
+                        dimensions=zone_header.dimensions,
+                        zone_type=zone_header.zone_type,
+                        original_names=original_names,
+                        units=units,
+                        value_locations=value_locations,
+                    )
+                )
+
+        return Dataset(
+            path=path,
+            title=header.title,
+            zones=tuple(result_zones),
+            section=section,
+            metadata={"backend": "native", "format": "TDV112"},
+        )

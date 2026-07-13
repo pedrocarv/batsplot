@@ -37,3 +37,24 @@ def write_metadata_fixture(path: Path, *, endian: str = "<") -> Path:
     payload += f32(357.0)
     path.write_bytes(payload)
     return path
+
+
+def write_fequad_fixture(path: Path, *, endian: str = "<") -> Path:
+    write_metadata_fixture(path, endian=endian)
+    payload = bytearray(path.read_bytes())
+
+    def pack(code: str, *values) -> bytes:
+        return struct.pack(endian + code * len(values), *values)
+
+    payload += pack("f", 299.0)
+    payload += pack("i", 1, 2, 3)
+    payload += pack("i", 0)
+    payload += pack("i", 0)
+    payload += pack("i", -1)
+    payload += pack("d", 0.0, 1.0, 10.0, 13.0, 7.0, 7.0)
+    payload += pack("f", 0.0, 1.0, 1.0, 0.0)
+    payload += pack("d", 10.0, 10.0, 13.0, 13.0)
+    payload += pack("i", 7)
+    payload += pack("i", 0, 1, 2, 3)
+    path.write_bytes(payload)
+    return path

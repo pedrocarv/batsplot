@@ -11,7 +11,12 @@ from batsplot.cache import cache_path, load_dataset, save_dataset
 from batsplot.catalog import PlotFile, parse_filename
 from batsplot.config import Config, coerce_config
 from batsplot.model import Dataset
-from batsplot.readers import PyTecplotBackend, TecplotBatchBackend, TecplotSubprocessBackend
+from batsplot.readers import (
+    NativePltBackend,
+    PyTecplotBackend,
+    TecplotBatchBackend,
+    TecplotSubprocessBackend,
+)
 from batsplot.readers.batch import discover_tecplot_batch
 from batsplot.readers.metadata import FileInfo
 from batsplot.readers.native import inspect_native
@@ -92,9 +97,10 @@ def read(
     if cache and destination.exists() and not refresh:
         return load_dataset(destination)
 
-    if backend not in {"auto", "pytecplot", "subprocess", "tecplot-batch"}:
+    if backend not in {"auto", "native", "pytecplot", "subprocess", "tecplot-batch"}:
         raise ValueError(
-            "backend must be 'auto', 'pytecplot', 'subprocess', or 'tecplot-batch'"
+            "backend must be 'auto', 'native', 'pytecplot', 'subprocess', or "
+            "'tecplot-batch'"
         )
     configured_python = subprocess_python or os.environ.get("BATSPLOT_TECPLOT_PYTHON")
     discovered_batch = discover_tecplot_batch() if backend == "auto" else None
@@ -112,7 +118,9 @@ def read(
     else:
         batch_runtime = discovered_batch
 
-    if batch_runtime is not None and backend in {"auto", "tecplot-batch"}:
+    if backend == "native":
+        reader = NativePltBackend()
+    elif batch_runtime is not None and backend in {"auto", "tecplot-batch"}:
         reader = TecplotBatchBackend(batch_runtime[0], pltview=batch_runtime[1])
     elif backend == "subprocess" or (backend == "auto" and configured_python):
         if configured_python is None:
