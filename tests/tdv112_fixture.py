@@ -95,3 +95,34 @@ def write_febrick_fixture(path: Path, *, endian: str = "<") -> Path:
     payload += pack("i", *range(8))
     path.write_bytes(payload)
     return path
+
+
+def write_shared_fequad_fixture(path: Path, *, endian: str = "<") -> Path:
+    def pack(code: str, *values) -> bytes:
+        return struct.pack(endian + code * len(values), *values)
+
+    def string(value: str) -> bytes:
+        return b"".join(pack("i", byte) for byte in value.encode()) + pack("i", 0)
+
+    variables = ("X [R]", "Rho [amu/cm^3]")
+    payload = bytearray(b"#!TDV112")
+    payload += pack("i", 1, 0) + string("Shared BATS data") + pack("i", 2)
+    for variable in variables:
+        payload += string(variable)
+    for name in ("first", "second"):
+        payload += pack("f", 299.0) + string(name)
+        payload += pack("i", -1, -1) + pack("d", 0.0)
+        payload += pack("i", -1, 3, 0, 0, 0, 4, 1, 0, 0, 0, 0)
+    payload += pack("f", 357.0)
+
+    payload += pack("f", 299.0) + pack("i", 1, 1, 0, 0, -1)
+    payload += pack("d", 0.0, 1.0, 1.0, 4.0)
+    payload += pack("f", 0.0, 1.0, 1.0, 0.0, 1.0, 2.0, 3.0, 4.0)
+    payload += pack("i", 0, 1, 2, 3)
+
+    payload += pack("f", 299.0) + pack("i", 1, 1)
+    payload += pack("i", 1, 0, 1)
+    payload += pack("i", 1, 0, -1)
+    payload += pack("i", 0)
+    path.write_bytes(payload)
+    return path

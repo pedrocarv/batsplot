@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
 import struct
 from typing import BinaryIO, Sequence
@@ -117,6 +118,16 @@ class _BinaryCursor:
             )
         return values.astype(dtype.newbyteorder("="), copy=False)
 
+    def skip_bytes(self, size: int, context: str) -> None:
+        offset = self.tell()
+        destination = offset + size
+        if destination > os.fstat(self.stream.fileno()).st_size:
+            raise self._error(
+                f"file ended while skipping {context}; expected {size} bytes",
+                offset=offset,
+            )
+        self.stream.seek(destination)
+
 
 @dataclass(frozen=True, slots=True)
 class _ZoneHeader:
@@ -155,6 +166,24 @@ class _FileHeader:
                 for zone in self.zones
             ),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class _VariableLayout:
+    dtype: np.dtype
+    count: int
+    passive: bool
+    sharing_source: int
+    offset: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ZoneDataLayout:
+    variables: tuple[_VariableLayout, ...]
+    connectivity_source: int
+    connectivity_offset: int | None
+    connectivity_count: int
+    nodes_per_element: int
 
 
 def _marker_is(value: float, expected: float) -> bool:
@@ -373,14 +402,16 @@ def _read_data_header(
     has_passive = cursor.read_i32(f"zone {zone.index} passive-variable flag")
     if has_passive not in {0, 1}:
         raise cursor._error(f"invalid passive-variable flag {has_passive}")
-    passive = (
-        tuple(
-            bool(cursor.read_i32(f"zone {zone.index} variable {index} passive flag"))
+    if has_passive:
+        passive_raw = tuple(
+            cursor.read_i32(f"zone {zone.index} variable {index} passive flag")
             for index in range(len(header.variables))
         )
-        if has_passive
-        else (False,) * len(header.variables)
-    )
+        if any(value not in {0, 1} for value in passive_raw):
+            raise cursor._error(f"zone {zone.index} contains an invalid passive flag")
+        passive = tuple(bool(value) for value in passive_raw)
+    else:
+        passive = (False,) * len(header.variables)
 
     has_sharing = cursor.read_i32(f"zone {zone.index} variable-sharing flag")
     if has_sharing not in {0, 1}:
@@ -417,6 +448,67 @@ def _read_data_header(
     return tuple(data_types), passive, sharing, connectivity_sharing
 
 
+def _build_data_directory(
+    stream: BinaryIO, path: Path, header: _FileHeader
+) -> tuple[_ZoneDataLayout, ...]:
+    stream.seek(header.data_offset)
+    cursor = _BinaryCursor(stream, path)
+    cursor.endian = header.endian
+    layouts: list[_ZoneDataLayout] = []
+    for zone in header.zones:
+        if zone.zone_type_code not in {3, 5}:
+            raise NativePltError(
+                f"{path}: zone {zone.index} is {zone.zone_type}; native reading "
+                "currently supports FEQuad and FEBrick only"
+            )
+        data_types, passive, sharing, connectivity_sharing = _read_data_header(
+            cursor, header, zone
+        )
+        variable_layouts: list[_VariableLayout] = []
+        for index, dtype in enumerate(data_types):
+            count = (
+                zone.num_points
+                if zone.value_locations[index] == "nodal"
+                else zone.num_elements
+            )
+            offset = None
+            if not passive[index] and sharing[index] == -1:
+                offset = cursor.tell()
+                cursor.skip_bytes(
+                    count * dtype.itemsize,
+                    f"zone {zone.index} variable {index} data",
+                )
+            variable_layouts.append(
+                _VariableLayout(
+                    dtype=dtype,
+                    count=count,
+                    passive=passive[index],
+                    sharing_source=sharing[index],
+                    offset=offset,
+                )
+            )
+
+        nodes_per_element = _NODES_PER_ELEMENT[zone.zone_type_code]
+        connectivity_count = zone.num_elements * nodes_per_element
+        connectivity_offset = None
+        if connectivity_sharing == -1:
+            connectivity_offset = cursor.tell()
+            cursor.skip_bytes(
+                connectivity_count * np.dtype("i4").itemsize,
+                f"zone {zone.index} connectivity",
+            )
+        layouts.append(
+            _ZoneDataLayout(
+                variables=tuple(variable_layouts),
+                connectivity_source=connectivity_sharing,
+                connectivity_offset=connectivity_offset,
+                connectivity_count=connectivity_count,
+                nodes_per_element=nodes_per_element,
+            )
+        )
+    return tuple(layouts)
+
+
 class NativePltBackend:
     """Read supported TDV112 finite-element data without Tecplot."""
 
@@ -449,52 +541,67 @@ class NativePltBackend:
                         f"Available source names: {available}"
                     )
 
-            zone_values: list[list[np.ndarray | None]] = []
-            zone_connectivity: list[np.ndarray | None] = []
-            result_zones: list[Zone] = []
-            for zone_header in header.zones:
-                if zone_header.zone_type_code not in {3, 5}:
-                    raise NativePltError(
-                        f"{path}: zone {zone_header.index} is {zone_header.zone_type}; "
-                        "native reading currently supports FEQuad and FEBrick only"
-                    )
-                cursor = _BinaryCursor(stream, path)
-                cursor.endian = header.endian
-                data_types, passive, sharing, connectivity_sharing = _read_data_header(
-                    cursor, header, zone_header
-                )
-                values_for_zone: list[np.ndarray | None] = []
-                for index, dtype in enumerate(data_types):
-                    if passive[index]:
-                        values_for_zone.append(None)
-                        continue
-                    if sharing[index] != -1:
-                        values_for_zone.append(zone_values[sharing[index]][index])
-                        continue
-                    count = (
-                        zone_header.num_points
-                        if zone_header.value_locations[index] == "nodal"
-                        else zone_header.num_elements
-                    )
-                    values_for_zone.append(
-                        cursor.read_array(
-                            dtype, count, f"zone {zone_header.index} variable {index} data"
-                        )
-                    )
+            layouts = _build_data_directory(stream, path, header)
+            cursor = _BinaryCursor(stream, path)
+            cursor.endian = header.endian
+            variable_cache: dict[tuple[int, int], np.ndarray] = {}
+            connectivity_cache: dict[int, np.ndarray] = {}
 
-                nodes_per_element = _NODES_PER_ELEMENT[zone_header.zone_type_code]
-                connectivity_count = zone_header.num_elements * nodes_per_element
-                if connectivity_sharing == -1:
+            def load_variable(zone_index: int, variable_index: int) -> np.ndarray:
+                key = (zone_index, variable_index)
+                if key in variable_cache:
+                    return variable_cache[key]
+                layout = layouts[zone_index].variables[variable_index]
+                if layout.passive:
+                    raise ValueError(
+                        f"Variable {header.variables[variable_index]!r} is passive in "
+                        f"zone {header.zones[zone_index].name!r} and has no values"
+                    )
+                if layout.sharing_source != -1:
+                    values = load_variable(layout.sharing_source, variable_index)
+                    if values.size != layout.count:
+                        raise NativePltError(
+                            f"{path}: shared variable {variable_index} has incompatible "
+                            f"sizes in zones {layout.sharing_source} and {zone_index}"
+                        )
+                else:
+                    assert layout.offset is not None
+                    stream.seek(layout.offset)
+                    values = cursor.read_array(
+                        layout.dtype,
+                        layout.count,
+                        f"zone {zone_index} variable {variable_index} data",
+                    )
+                variable_cache[key] = values
+                return values
+
+            def load_connectivity(zone_index: int) -> np.ndarray:
+                if zone_index in connectivity_cache:
+                    return connectivity_cache[zone_index]
+                layout = layouts[zone_index]
+                if layout.connectivity_source != -1:
+                    connectivity = load_connectivity(layout.connectivity_source)
+                    if connectivity.size != layout.connectivity_count:
+                        raise NativePltError(
+                            f"{path}: shared connectivity has incompatible sizes in zones "
+                            f"{layout.connectivity_source} and {zone_index}"
+                        )
+                else:
+                    assert layout.connectivity_offset is not None
+                    stream.seek(layout.connectivity_offset)
                     connectivity = cursor.read_array(
                         np.dtype("i4"),
-                        connectivity_count,
-                        f"zone {zone_header.index} connectivity",
-                    ).reshape(zone_header.num_elements, nodes_per_element)
-                else:
-                    connectivity = zone_connectivity[connectivity_sharing]
-                zone_values.append(values_for_zone)
-                zone_connectivity.append(connectivity)
+                        layout.connectivity_count,
+                        f"zone {zone_index} connectivity",
+                    ).reshape(
+                        header.zones[zone_index].num_elements,
+                        layout.nodes_per_element,
+                    )
+                connectivity_cache[zone_index] = connectivity
+                return connectivity
 
+            result_zones: list[Zone] = []
+            for zone_header in header.zones:
                 if zone_header.index not in selected_indices:
                     continue
                 arrays: dict[str, np.ndarray] = {}
@@ -504,14 +611,14 @@ class NativePltBackend:
                 for index, source_name in enumerate(header.variables):
                     if requested_sources is not None and source_name not in requested_sources:
                         continue
-                    values = values_for_zone[index]
-                    if values is None:
+                    if layouts[zone_header.index].variables[index].passive:
                         if requested_sources is not None:
                             raise ValueError(
                                 f"Variable {source_name!r} is passive in zone "
                                 f"{zone_header.name!r} and has no values"
                             )
                         continue
+                    values = load_variable(zone_header.index, index)
                     canonical = config.canonical_name(source_name)
                     arrays[canonical] = values
                     original_names[canonical] = source_name
@@ -529,7 +636,11 @@ class NativePltBackend:
                     Zone(
                         name=zone_header.name,
                         arrays=arrays,
-                        connectivity=connectivity if include_connectivity else None,
+                        connectivity=(
+                            load_connectivity(zone_header.index)
+                            if include_connectivity
+                            else None
+                        ),
                         dimensions=zone_header.dimensions,
                         zone_type=_DATASET_ZONE_TYPES[zone_header.zone_type_code],
                         original_names=original_names,

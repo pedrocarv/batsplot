@@ -14,7 +14,7 @@ from batsplot.config import Config
 from batsplot.model import Dataset, Zone
 
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4
 
 
 def cache_path(
@@ -72,7 +72,7 @@ def save_dataset(dataset: Dataset, path: str | Path) -> Path:
         connectivity_key = None
         if zone.connectivity is not None:
             connectivity_key = f"zone_{zone_index}_connectivity"
-            payload[connectivity_key] = np.asarray(zone.connectivity, dtype=np.int64)
+            payload[connectivity_key] = np.asarray(zone.connectivity)
         zones.append(
             {
                 "name": zone.name,
@@ -109,10 +109,10 @@ def load_dataset(path: str | Path) -> Dataset:
     with np.load(path, allow_pickle=False) as payload:
         metadata = json.loads(payload["__metadata__"].tobytes().decode("utf-8"))
         schema_version = metadata.get("schema_version")
-        if schema_version not in {1, 2, CACHE_SCHEMA_VERSION}:
+        if schema_version not in {1, 2, 3, CACHE_SCHEMA_VERSION}:
             raise ValueError(
                 f"Unsupported batsplot cache schema {schema_version!r}; "
-                f"supported versions are 1, 2, and {CACHE_SCHEMA_VERSION}"
+                f"supported versions are 1, 2, 3, and {CACHE_SCHEMA_VERSION}"
             )
         zones: list[Zone] = []
         for zone_info in metadata["zones"]:
