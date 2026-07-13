@@ -103,7 +103,7 @@ def read(
             "'tecplot-batch'"
         )
     configured_python = subprocess_python or os.environ.get("BATSPLOT_TECPLOT_PYTHON")
-    discovered_batch = discover_tecplot_batch() if backend == "auto" else None
+    discovered_batch = None
     if batch_executable is not None:
         if pltview_executable is None:
             raise ValueError("batch_executable also requires pltview_executable")
@@ -118,11 +118,11 @@ def read(
     else:
         batch_runtime = discovered_batch
 
-    if backend == "native":
+    if backend in {"auto", "native"}:
         reader = NativePltBackend()
-    elif batch_runtime is not None and backend in {"auto", "tecplot-batch"}:
+    elif batch_runtime is not None and backend == "tecplot-batch":
         reader = TecplotBatchBackend(batch_runtime[0], pltview=batch_runtime[1])
-    elif backend == "subprocess" or (backend == "auto" and configured_python):
+    elif backend == "subprocess":
         if configured_python is None:
             raise ValueError(
                 "The subprocess backend needs subprocess_python or the "

@@ -20,11 +20,9 @@ plot from Python or the command line.
 
 - Python 3.10 or newer
 - NumPy and Matplotlib
-- Tecplot 360 for the first read of a binary `.plt` file
 
-On macOS, `batsplot` automatically discovers Tecplot 360 and its `pltview`
-utility. Once a file has been cached, subsequent reads use the NPZ cache and do
-not launch Tecplot again.
+The built-in TDV112 reader opens supported binary `.plt` files directly. A
+Tecplot installation is not required for normal use.
 
 ## Installation
 
@@ -467,11 +465,15 @@ config = bp.Config.from_toml("batsplot.toml")
 data = bp.read("cut.plt", config=config, cache=True)
 ```
 
-## Tecplot backends
+## Reader backends
 
-`backend="auto"` prefers Tecplot 360's batch converter. It exports only the
-requested zone and variables to a temporary BLOCK-packed ASCII file, converts
-that data to NumPy arrays, and removes the temporary file.
+`backend="auto"` and `backend="native"` use batsplot's built-in TDV112 reader.
+The reader seeks directly to requested variable blocks and can skip the element
+connectivity when `include_connectivity=False`. It never silently falls back to
+an external reader.
+
+Tecplot-dependent readers remain temporarily available as explicit compatibility
+backends. For a nonstandard Tecplot installation:
 
 For a nonstandard installation:
 
@@ -485,17 +487,18 @@ data = bp.read(
 ```
 
 The same paths can be provided through `BATSPLOT_TECPLOT_BATCH` and
-`BATSPLOT_PLTVIEW`. Direct and isolated PyTecplot backends are also available as
-`backend="pytecplot"` and `backend="subprocess"`.
+`BATSPLOT_PLTVIEW`. Direct and isolated PyTecplot backends are temporarily
+available as `backend="pytecplot"` and `backend="subprocess"`; these are intended
+only for validating native-reader compatibility.
 
 ## Current scope
 
 The current release supports `y=0` and `z=0` finite-element quadrilateral cuts
 and single-zone FEBrick 3-D visualization. The reader preserves nodal versus
-cell-centered locations, handles ordered data and multiple zones, and can
-stream selected 3-D fields without retaining connectivity when visualization
-is not needed. Three-dimensional CLI commands and animation are not yet part of
-the public interface.
+cell-centered locations, handles multiple zones and shared data, and can load
+selected 3-D fields without retaining connectivity when visualization is not
+needed. Ordered zones, three-dimensional CLI commands, and animation are not yet
+part of the public interface.
 
 The sample `.plt` data are intentionally not stored in Git. The images above
 were generated from a local BATS-R-US output file and are included only as usage

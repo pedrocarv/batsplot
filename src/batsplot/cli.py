@@ -25,8 +25,9 @@ def _add_read_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--zone", type=_zone, default=0, help="zero-based zone index or name")
     parser.add_argument(
         "--backend",
-        choices=("auto", "tecplot-batch", "pytecplot", "subprocess"),
+        choices=("auto", "native", "tecplot-batch", "pytecplot", "subprocess"),
         default="auto",
+        help="reader backend (auto uses the native TDV112 reader)",
     )
     parser.add_argument("--cache-dir", type=Path, default=Path(".batsplot-cache"))
     parser.add_argument("--no-cache", action="store_true", help="disable the conversion cache")
