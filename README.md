@@ -473,7 +473,8 @@ connectivity when `include_connectivity=False`. It never silently falls back to
 an external reader.
 
 Tecplot-dependent readers remain temporarily available as explicit compatibility
-backends. For a nonstandard Tecplot installation:
+backends. They are deprecated and will be removed after representative-file
+equivalence is confirmed. For a nonstandard Tecplot installation:
 
 For a nonstandard installation:
 
@@ -490,6 +491,16 @@ The same paths can be provided through `BATSPLOT_TECPLOT_BATCH` and
 `BATSPLOT_PLTVIEW`. Direct and isolated PyTecplot backends are temporarily
 available as `backend="pytecplot"` and `backend="subprocess"`; these are intended
 only for validating native-reader compatibility.
+
+Maintainers can perform the memory-bounded compatibility gate with:
+
+```bash
+python scripts/compare_native_readers.py y=0_file.plt z=0_file.plt 3d_file.plt
+```
+
+The command compares one variable at a time and checks connectivity separately,
+so the representative 3-D file never requires two fully populated datasets in
+memory simultaneously.
 
 ## Current scope
 

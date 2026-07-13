@@ -11,13 +11,7 @@ from batsplot.cache import cache_path, load_dataset, save_dataset
 from batsplot.catalog import PlotFile, parse_filename
 from batsplot.config import Config, coerce_config
 from batsplot.model import Dataset
-from batsplot.readers import (
-    NativePltBackend,
-    PyTecplotBackend,
-    TecplotBatchBackend,
-    TecplotSubprocessBackend,
-)
-from batsplot.readers.batch import discover_tecplot_batch
+from batsplot.readers import NativePltBackend
 from batsplot.readers.metadata import FileInfo
 from batsplot.readers.native import inspect_native
 
@@ -102,27 +96,57 @@ def read(
             "backend must be 'auto', 'native', 'pytecplot', 'subprocess', or "
             "'tecplot-batch'"
         )
-    configured_python = subprocess_python or os.environ.get("BATSPLOT_TECPLOT_PYTHON")
-    discovered_batch = None
-    if batch_executable is not None:
-        if pltview_executable is None:
-            raise ValueError("batch_executable also requires pltview_executable")
-        batch_runtime = (Path(batch_executable), Path(pltview_executable))
-    elif backend == "tecplot-batch":
-        batch_runtime = discover_tecplot_batch()
-        if batch_runtime is None:
-            raise RuntimeError(
-                "Tecplot batch tools were not found. Supply batch_executable and "
-                "pltview_executable or configure BATSPLOT_TECPLOT_BATCH and BATSPLOT_PLTVIEW."
-            )
-    else:
-        batch_runtime = discovered_batch
-
+    legacy_options = [
+        name
+        for name, value in (
+            ("subprocess_python", subprocess_python),
+            ("subprocess_environment", subprocess_environment),
+            ("batch_executable", batch_executable),
+            ("pltview_executable", pltview_executable),
+        )
+        if value is not None
+    ]
+    if legacy_options:
+        warnings.warn(
+            f"Tecplot-specific reader options are deprecated: "
+            f"{', '.join(legacy_options)}",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     if backend in {"auto", "native"}:
         reader = NativePltBackend()
-    elif batch_runtime is not None and backend == "tecplot-batch":
+    elif backend == "tecplot-batch":
+        warnings.warn(
+            "backend='tecplot-batch' is deprecated and will be removed after "
+            "native-reader validation",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        from batsplot.readers.batch import TecplotBatchBackend, discover_tecplot_batch
+
+        if batch_executable is not None:
+            if pltview_executable is None:
+                raise ValueError("batch_executable also requires pltview_executable")
+            batch_runtime = (Path(batch_executable), Path(pltview_executable))
+        else:
+            batch_runtime = discover_tecplot_batch()
+            if batch_runtime is None:
+                raise RuntimeError(
+                    "Tecplot batch tools were not found. Supply batch_executable and "
+                    "pltview_executable or configure BATSPLOT_TECPLOT_BATCH and "
+                    "BATSPLOT_PLTVIEW."
+                )
         reader = TecplotBatchBackend(batch_runtime[0], pltview=batch_runtime[1])
     elif backend == "subprocess":
+        warnings.warn(
+            "backend='subprocess' is deprecated and will be removed after "
+            "native-reader validation",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        from batsplot.readers.subprocess import TecplotSubprocessBackend
+
+        configured_python = subprocess_python or os.environ.get("BATSPLOT_TECPLOT_PYTHON")
         if configured_python is None:
             raise ValueError(
                 "The subprocess backend needs subprocess_python or the "
@@ -133,6 +157,14 @@ def read(
             environment=subprocess_environment,
         )
     else:
+        warnings.warn(
+            "backend='pytecplot' is deprecated and will be removed after "
+            "native-reader validation",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        from batsplot.readers.pytecplot import PyTecplotBackend
+
         reader = PyTecplotBackend()
 
     dataset = reader.read(
