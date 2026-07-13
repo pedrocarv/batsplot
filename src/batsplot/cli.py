@@ -25,7 +25,7 @@ def _add_read_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--zone", type=_zone, default=0, help="zero-based zone index or name")
     parser.add_argument(
         "--backend",
-        choices=("auto", "native", "tecplot-batch", "pytecplot", "subprocess"),
+        choices=("auto", "native"),
         default="auto",
         help="reader backend (auto uses the native TDV112 reader)",
     )

@@ -465,42 +465,13 @@ config = bp.Config.from_toml("batsplot.toml")
 data = bp.read("cut.plt", config=config, cache=True)
 ```
 
-## Reader backends
+## Native reader
 
 `backend="auto"` and `backend="native"` use batsplot's built-in TDV112 reader.
 The reader seeks directly to requested variable blocks and can skip the element
 connectivity when `include_connectivity=False`. It never silently falls back to
-an external reader.
-
-Tecplot-dependent readers remain temporarily available as explicit compatibility
-backends. They are deprecated and will be removed after representative-file
-equivalence is confirmed. For a nonstandard Tecplot installation:
-
-For a nonstandard installation:
-
-```python
-data = bp.read(
-    "cut.plt",
-    backend="tecplot-batch",
-    batch_executable="/path/to/tec360",
-    pltview_executable="/path/to/pltview",
-)
-```
-
-The same paths can be provided through `BATSPLOT_TECPLOT_BATCH` and
-`BATSPLOT_PLTVIEW`. Direct and isolated PyTecplot backends are temporarily
-available as `backend="pytecplot"` and `backend="subprocess"`; these are intended
-only for validating native-reader compatibility.
-
-Maintainers can perform the memory-bounded compatibility gate with:
-
-```bash
-python scripts/compare_native_readers.py y=0_file.plt z=0_file.plt 3d_file.plt
-```
-
-The command compares one variable at a time and checks connectivity separately,
-so the representative 3-D file never requires two fully populated datasets in
-memory simultaneously.
+an external reader. Tecplot 360, PyTecplot, `pltview`, and Tecplot batch tools
+are not used or required.
 
 ## Current scope
 
