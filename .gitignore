@@ -9,6 +9,7 @@ __pycache__/
 dist/
 build/
 .batsplot-cache/
+notebooks/generated/
 *.png
 !docs/images/*.png
 *.plt

@@ -237,13 +237,18 @@ bp.save_scene(volume, "volume3d.png")
 Runnable examples are provided in `examples/slice3d.py`, `slices3d.py`,
 `isosurface3d.py`, `fieldlines3d.py`, `volume3d.py`, and `scene3d.py`.
 
-For interactive rotation, zoom, and widget-controlled rendering in Jupyter,
-install the notebook dependencies and open the included walkthrough:
+For large 3-D files, use the static gallery notebook. Each PyVista render runs
+in a separate subprocess, saves a PNG, and exits before the notebook displays
+the result. This prevents a heavy VTK scene from taking down the notebook
+kernel:
 
 ```bash
 python -m pip install -e ".[notebook]"
-jupyter lab notebooks/interactive_3d.ipynb
+jupyter lab notebooks/static_3d_gallery.ipynb
 ```
+
+`notebooks/interactive_3d.ipynb` remains available for smaller meshes where
+interactive rotation is worth the additional browser and kernel memory.
 
 ## Species density and pressure panels
 
