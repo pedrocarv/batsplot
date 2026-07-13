@@ -58,3 +58,40 @@ def write_fequad_fixture(path: Path, *, endian: str = "<") -> Path:
     payload += pack("i", 0, 1, 2, 3)
     path.write_bytes(payload)
     return path
+
+
+def write_febrick_fixture(path: Path, *, endian: str = "<") -> Path:
+    def pack(code: str, *values) -> bytes:
+        return struct.pack(endian + code * len(values), *values)
+
+    def string(value: str) -> bytes:
+        return b"".join(pack("i", byte) for byte in value.encode()) + pack("i", 0)
+
+    variables = ("X [R]", "Y [R]", "Z [R]", "Rho [amu/cm^3]")
+    payload = bytearray(b"#!TDV112")
+    payload += pack("i", 1, 0)
+    payload += string("Synthetic 3D BATS data")
+    payload += pack("i", len(variables))
+    for variable in variables:
+        payload += string(variable)
+    payload += pack("f", 299.0)
+    payload += string("volume")
+    payload += pack("i", -1, -1) + pack("d", 0.0) + pack("i", -1, 5, 0, 0, 0)
+    payload += pack("i", 8, 1, 0, 0, 0, 0)
+    payload += pack("f", 357.0)
+
+    arrays = (
+        (0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0),
+        (0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+        (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0),
+    )
+    payload += pack("f", 299.0)
+    payload += pack("i", 1, 1, 1, 1, 0, 0, -1)
+    for values in arrays:
+        payload += pack("d", min(values), max(values))
+    for values in arrays:
+        payload += pack("f", *values)
+    payload += pack("i", *range(8))
+    path.write_bytes(payload)
+    return path

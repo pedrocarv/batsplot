@@ -13,7 +13,7 @@ def test_native_reads_fequad_values_and_connectivity(tmp_path):
     zone = data.zone()
 
     assert data.metadata == {"backend": "native", "format": "TDV112"}
-    assert zone.zone_type == "Quad"
+    assert zone.zone_type == "FEQuadrilateral"
     assert zone["X [R]"].dtype == np.dtype("float32")
     assert zone["Y [R]"].dtype == np.dtype("float64")
     assert zone["density"].dtype == np.dtype("int32")

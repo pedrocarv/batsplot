@@ -40,6 +40,7 @@ _DATA_TYPES = {
     5: np.dtype("u1"),
 }
 _NODES_PER_ELEMENT = {1: 2, 2: 3, 3: 4, 4: 4, 5: 8}
+_DATASET_ZONE_TYPES = {3: "FEQuadrilateral", 5: "FEBrick"}
 
 
 class NativePltError(ValueError):
@@ -452,10 +453,10 @@ class NativePltBackend:
             zone_connectivity: list[np.ndarray | None] = []
             result_zones: list[Zone] = []
             for zone_header in header.zones:
-                if zone_header.zone_type_code != 3:
+                if zone_header.zone_type_code not in {3, 5}:
                     raise NativePltError(
                         f"{path}: zone {zone_header.index} is {zone_header.zone_type}; "
-                        "native reading currently supports FEQuad only"
+                        "native reading currently supports FEQuad and FEBrick only"
                     )
                 cursor = _BinaryCursor(stream, path)
                 cursor.endian = header.endian
@@ -481,13 +482,14 @@ class NativePltBackend:
                         )
                     )
 
-                connectivity_count = zone_header.num_elements * 4
+                nodes_per_element = _NODES_PER_ELEMENT[zone_header.zone_type_code]
+                connectivity_count = zone_header.num_elements * nodes_per_element
                 if connectivity_sharing == -1:
                     connectivity = cursor.read_array(
                         np.dtype("i4"),
                         connectivity_count,
                         f"zone {zone_header.index} connectivity",
-                    ).reshape(zone_header.num_elements, 4)
+                    ).reshape(zone_header.num_elements, nodes_per_element)
                 else:
                     connectivity = zone_connectivity[connectivity_sharing]
                 zone_values.append(values_for_zone)
@@ -529,7 +531,7 @@ class NativePltBackend:
                         arrays=arrays,
                         connectivity=connectivity if include_connectivity else None,
                         dimensions=zone_header.dimensions,
-                        zone_type=zone_header.zone_type,
+                        zone_type=_DATASET_ZONE_TYPES[zone_header.zone_type_code],
                         original_names=original_names,
                         units=units,
                         value_locations=value_locations,
