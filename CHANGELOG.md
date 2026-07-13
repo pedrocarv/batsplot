@@ -11,6 +11,7 @@ follows [Semantic Versioning](https://semver.org/).
 - Axis-aligned and oblique Matplotlib slices extracted from 3-D meshes.
 - Composable orthogonal slices, isosurfaces, RK45 magnetic field lines, and
   bounded-memory volume rendering with interactive and PNG output.
+- Executed Jupyter walkthrough with widget-controlled interactive 3-D scenes.
 
 ## [0.1.0] - 2026-07-11
 

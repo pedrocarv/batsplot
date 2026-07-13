@@ -237,6 +237,14 @@ bp.save_scene(volume, "volume3d.png")
 Runnable examples are provided in `examples/slice3d.py`, `slices3d.py`,
 `isosurface3d.py`, `fieldlines3d.py`, `volume3d.py`, and `scene3d.py`.
 
+For interactive rotation, zoom, and widget-controlled rendering in Jupyter,
+install the notebook dependencies and open the included walkthrough:
+
+```bash
+python -m pip install -e ".[notebook]"
+jupyter lab notebooks/interactive_3d.ipynb
+```
+
 ## Species density and pressure panels
 
 `plot_species` converts the stored mass densities from `amu/cm^3` to number
