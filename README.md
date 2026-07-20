@@ -1,58 +1,148 @@
-# batsplot
+<p align="center">
+  <img src="docs/images/branding/batsplot-logo-v3-domain.png"
+       alt="batsplot logo: a BATS-R-US magnetosphere simulation domain in Python colors"
+       width="760">
+</p>
 
-`batsplot` makes BATS-R-US Tecplot (`.plt`) output easy to inspect, read, and
-plot from Python or the command line.
+<h1 align="center">batsplot</h1>
+
+<p align="center">
+  <strong>Read, inspect, and visualize BATS-R-US Tecplot output directly in Python.</strong>
+</p>
+
+<p align="center">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Platforms" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-0B2545">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-FFD343">
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#make-your-first-plot">First plot</a> ·
+  <a href="#python-quick-start">Python API</a> ·
+  <a href="#three-dimensional-visualization">3-D visualization</a> ·
+  <a href="#command-line-reference">Command line</a>
+</p>
+
+`batsplot` is a lightweight Python library and command-line tool for
+BATS-R-US/SWMF Tecplot (`.plt`) files. It reads supported TDV112 data directly,
+selects only the variables and zones you request, and returns ordinary NumPy
+arrays for analysis or publication-ready visualization. Tecplot 360 and
+PyTecplot are not required.
+
+> **Looking for a desktop application?**
+> [BATSView](https://github.com/pedrocarv/batsview) provides an interactive
+> Windows, Linux, and macOS interface. `batsplot` is the Python library for
+> scripts, notebooks, reproducible analysis, and automated figure generation.
+
+## Why batsplot?
+
+- Open supported binary `.plt` files without a Tecplot installation.
+- Inspect metadata before loading large arrays.
+- Read selected variables and zones instead of the complete file.
+- Work with familiar names such as `density.H+`, `pressure.O+`, and
+  `magnetic_field.x`.
+- Plot 2-D finite-element cuts, magnetic field lines, species comparisons,
+  3-D slices, isosurfaces, field lines, and volume renderings.
+- Browse a simulation run by cut, timestep, and dump index.
+- Cache normalized data in portable, versioned NPZ files.
+- Use the same reader from Python, Jupyter, shell scripts, or batch jobs.
 
 ![BATS-R-US H+, N+, and O+ density and pressure panels](docs/images/species-panels.png)
-
-## What it does
-
-- Finds and filters BATS-R-US output files by cut, time step, and dump index.
-- Reads selected variables and zones instead of loading everything.
-- Exposes ordinary NumPy arrays—no Tecplot objects leak into analysis code.
-- Provides friendly names such as `density.H+` and `pressure.O+`.
-- Plots finite-element cuts, logarithmic scalar fields, magnetic field lines,
-  reference bodies, and multi-species comparisons.
-- Caches converted data in portable, versioned NPZ files.
-- Includes both a Python API and a `batsplot` command-line program.
 
 ## Requirements
 
 - Python 3.10 or newer
-- NumPy and Matplotlib
+- NumPy and Matplotlib, installed automatically
+- PyVista/VTK only when using the optional 3-D features
 
-The built-in TDV112 reader opens supported binary `.plt` files directly. A
-Tecplot installation is not required for normal use.
+The library is pure Python apart from its standard scientific dependencies and
+works on Linux, Windows, and macOS.
 
 ## Installation
 
-The project is currently installed directly from GitHub:
+The project is currently installed directly from GitHub. Using a virtual
+environment is recommended so batsplot and its dependencies remain isolated
+from the system Python installation.
+
+### Linux and macOS
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install git+https://github.com/pedrocarv/batsplot.git
 ```
 
-Install the optional PyVista/VTK backend for three-dimensional visualization:
+### Windows PowerShell
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install git+https://github.com/pedrocarv/batsplot.git
+```
+
+Confirm that the installation succeeded:
+
+```bash
+batsplot --version
+batsplot --help
+```
+
+If the shell cannot find `batsplot`, use `python -m batsplot --help` from the
+activated environment.
+
+To enable interactive 3-D visualization, install the optional PyVista/VTK
+dependencies instead of the base package:
 
 ```bash
 python -m pip install "batsplot[visualization3d] @ git+https://github.com/pedrocarv/batsplot.git"
 ```
 
-For development:
+<details>
+<summary><strong>Install a development checkout</strong></summary>
 
 ```bash
 git clone https://github.com/pedrocarv/batsplot.git
 cd batsplot
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 ```
 
-Confirm the command is available:
+</details>
+
+## Make your first plot
+
+`batsplot` is a library rather than an application that must be launched. After
+installation, either run the `batsplot` command or import `batsplot` in a
+Python script or notebook.
+
+Start by inspecting a file. This reads its title, zones, dimensions, and
+variable names without loading the complete field data:
 
 ```bash
-batsplot --version
+batsplot inspect /path/to/y=0_var_1_t00093000_n01033276.plt
 ```
 
-## Quick start
+Then render a scalar variable to PNG:
+
+```bash
+batsplot plot /path/to/y=0_var_1_t00093000_n01033276.plt "density.H+" \
+  --scale log --fieldlines --fieldline-count 24 \
+  --output hydrogen-density.png
+```
+
+Replace `density.H+` with a variable available in your file—for example,
+`density`, `pressure`, or `pressure.O+`. The output path is printed when the
+image has been saved.
+
+To summarize every matching file in a BATS-R-US run directory:
+
+```bash
+batsplot inventory /path/to/run --recursive
+```
+
+## Python quick start
 
 ### 1. Inspect a file
 
@@ -316,7 +406,7 @@ an identical normalization; `shared_colorbars=True` then gives the group one
 colorbar. See [`examples/derived_panels.py`](examples/derived_panels.py) for a
 complete multi-species example.
 
-## Command-line examples
+## Command-line reference
 
 Inspect a file or emit machine-readable JSON:
 
@@ -451,7 +541,6 @@ Override or extend them with TOML:
 coordinates = ["X [R]", "Z [R]"]
 labels = ["X [R]", "Z [R]"]
 field = ["B_x [nT]", "B_z [nT]"]
-flip = ["X [R]", "B_x [nT]"]
 
 [species."He+"]
 label = "He+"
@@ -459,6 +548,10 @@ mass_amu = 4.0
 density = "Rho^Hep [amu/cm^3]"
 pressure = "P^Hep [nPa]"
 ```
+
+The built-in cut definitions preserve the source-file coordinates, including
+the standard `+X` sunward convention. Add a `flip` list to a custom section
+only when importing data written in another coordinate convention.
 
 ```python
 config = bp.Config.from_toml("batsplot.toml")

@@ -12,5 +12,8 @@ build/
 notebooks/generated/
 *.png
 !docs/images/*.png
+!docs/images/branding/
+!docs/images/branding/batsplot-logo-v3-domain.png
+!docs/images/branding/batsplot-icon-v3-domain.png
 *.plt
 *.log
